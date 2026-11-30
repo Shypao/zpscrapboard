@@ -4606,16 +4606,23 @@ function mergeOpenLiquidationBatches(batchIds,details){
   if(batches.length<2||batches.length!==ids.length) throw new Error('Select at least two open liquidation batches');
   const lines=[],lineIds=new Set();
   for(const batch of batches) for(const line of batch.lines||[]){
-    if(!line.itemId||lineIds.has(line.itemId)) throw new Error('The selected batches contain a duplicate inventory item');
+    if(!line.itemId) throw new Error('The selected batches contain an invalid inventory item');
     const item=db.stock.find(stock=>stock.id===line.itemId);
-    if(!item||item.status!=='For Liquidation'||item.liquidationBatchId!==batch.id) throw new Error('One or more selected batch items changed');
-    lineIds.add(line.itemId);lines.push(line);
+    if(!item) throw new Error('One or more selected batch items changed');
+    if(line.pooledAllocation===true){
+      const effectiveWeight=Number(item.netWeight||0)+Math.max(0,Number(item.inventoryWeightAdjustment||0));
+      if(Number(line.weight)<=0||Number(line.cost)<0||Number(item.currentWeight)+Number(line.weight)>effectiveWeight+0.005) throw new Error('One or more selected pooled items changed');
+    }else{
+      if(lineIds.has(line.itemId)||item.status!=='For Liquidation'||item.liquidationBatchId!==batch.id) throw new Error('One or more selected batch items changed');
+      lineIds.add(line.itemId);
+    }
+    lines.push(line);
   }
   const name=String(details?.name||'').trim(),buyer=String(details?.buyer||'').trim();
   if(!name||!buyer) throw new Error('Batch name and buyer are required');
   const metals=new Set(lines.map(line=>String((db.stock.find(item=>item.id===line.itemId)||{}).metal||''))),mergedId=nextSequenceId('LB',db.liquidationBatches);
   const merged={id:mergedId,name,buyer,notes:String(details?.notes||'').trim(),metal:metals.size===1?[...metals][0]:'Mixed',lines:JSON.parse(JSON.stringify(lines)),createdAt:new Date().toISOString(),createdBy:currentUser?.displayName||''};
-  merged.lines.forEach(line=>{const item=db.stock.find(stock=>stock.id===line.itemId);item.liquidationBatchId=mergedId;});
+  merged.lines.forEach(line=>{if(line.pooledAllocation===true)return;const item=db.stock.find(stock=>stock.id===line.itemId);item.liquidationBatchId=mergedId;});
   db.liquidationBatches=db.liquidationBatches.filter(batch=>!ids.includes(batch.id));
   db.liquidationBatches.push(merged);
   return merged;

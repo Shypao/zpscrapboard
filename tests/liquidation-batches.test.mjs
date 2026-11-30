@@ -921,6 +921,26 @@ test('open liquidation batches can be merged without losing lines or changing it
   assert.deepEqual(JSON.parse(JSON.stringify(merged.stock.map(item => item.liquidationBatchId))), [merged.batches[0].id, merged.batches[0].id]);
 });
 
+test('pooled liquidation batches can be merged when allocations share an inventory item', async () => {
+  const api = await loadInventoryApi();
+  const state = stateFixture();
+  state.stock = [
+    { id: 'pooled-line', date: '2026-09-18', customerName: 'Seller', metal: 'Scrapboard', karat: 'A3(64)', itemType: 'Scrap', status: 'Available', inventoryPoolId: 'POOL-1', currentWeight: 0, netWeight: 10, cost: 0 }
+  ];
+  state.liquidationBatches = [
+    { id: 'LB-1', name: 'First batch', buyer: 'Buyer A', metal: 'Scrapboard', poolId: 'POOL-1', lines: [{ itemId: 'pooled-line', previousStatus: 'Available', weight: 4, cost: 400, pooledAllocation: true, sourcePoolId: 'POOL-1' }] },
+    { id: 'LB-2', name: 'Second batch', buyer: 'Buyer B', metal: 'Scrapboard', poolId: 'POOL-1', lines: [{ itemId: 'pooled-line', previousStatus: 'Available', weight: 6, cost: 600, pooledAllocation: true, sourcePoolId: 'POOL-1' }] }
+  ];
+  api.setState(state);
+
+  const merged = api.mergeOpenLiquidationBatches(['LB-1', 'LB-2'], 'Combined batch', 'New Buyer', 'Merged pooled allocations');
+
+  assert.equal(merged.batches.length, 1);
+  assert.equal(merged.batches[0].lines.length, 2);
+  assert.equal(merged.batches[0].lines.every(line => line.pooledAllocation === true), true);
+  assert.equal(merged.stock[0].liquidationBatchId, undefined);
+});
+
 test('a mixed Gold and Silver selection stays in one liquidation batch', async () => {
   const api = await loadInventoryApi();
   const state = stateFixture();
