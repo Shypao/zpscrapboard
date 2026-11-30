@@ -1104,6 +1104,9 @@ function inventoryQuantityBreakdown(entries,metal='All'){
   });
   return Array.from(breakdownMap.values());
 }
+function sortInventoryBreakdown(entries){
+  return entries.slice().sort((a,b)=>String(a.metal||'').localeCompare(String(b.metal||''),'en',{sensitivity:'base'})||gradeLabel(String(a.metal||''),String(a.karat||'')).localeCompare(gradeLabel(String(b.metal||''),String(b.karat||'')),'en',{numeric:true,sensitivity:'base'}));
+}
 function dailyMetalPurityBreakdownMarkup(items,metal){
   const totals=purchaseTotalsByPurity(items);
   return `<section class="daily-metal-purity-breakdown"><h3>${esc(metal)} totals by classification</h3>
@@ -4230,7 +4233,7 @@ function renderInventory(){
   const currentStock=inventoryDisplayRows(allActiveStock);
   const breakdownSource=currentStock.filter(item=>invFilter.metal==='All'||item.metal===invFilter.metal);
   const metalOrder=['Scrapboard','Gold','Silver','Platinum'];
-  const breakdown=inventoryQuantityBreakdown(breakdownSource).sort((a,b)=>(metalOrder.indexOf(a.metal)-metalOrder.indexOf(b.metal))||(gradeSortIndex(a.metal,a.karat)-gradeSortIndex(b.metal,b.karat))||String(a.karat).localeCompare(String(b.karat)));
+  const breakdown=sortInventoryBreakdown(inventoryQuantityBreakdown(breakdownSource));
   const breakdownRows=invFilter.metal==='All'
     ? metalOrder.flatMap(metal=>{const entries=breakdown.filter(entry=>entry.metal===metal);return entries.length?[`<tr class="inventory-breakdown-metal-header inventory-breakdown-metal-header--${metal.toLowerCase()}"><th colspan="5">${metal}</th></tr>`,...entries.map(entry=>`<tr><td><span class="metal-tag ${entry.metal.toLowerCase()}">${entry.metal}</span></td><td>${esc(gradeLabel(entry.metal,entry.karat))}</td><td class="num">${entry.count}</td><td class="num">${inventoryQuantityText(entry.weight,entry.unit)}</td><td class="num">${fmtMoney(entry.cost)}</td></tr>`)] : []}).join('')
     : breakdown.map(entry=>`<tr><td><span class="metal-tag ${entry.metal.toLowerCase()}">${entry.metal}</span></td><td>${esc(gradeLabel(entry.metal,entry.karat))}</td><td class="num">${entry.count}</td><td class="num">${inventoryQuantityText(entry.weight,entry.unit)}</td><td class="num">${fmtMoney(entry.cost)}</td></tr>`).join('');
