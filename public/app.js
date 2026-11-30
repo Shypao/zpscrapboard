@@ -4669,10 +4669,7 @@ function automaticScrapboardPoolDates(pool) {
 }
 function automaticScrapboardDatesFitTogether(dates) {
     const values = Array.from(new Set((dates || []).filter(Boolean))).sort();
-    if (values.length <= 1)
-        return true;
-    const first = Date.parse(`${values[0]}T00:00:00Z`), last = Date.parse(`${values.at(-1)}T00:00:00Z`);
-    return Number.isFinite(first) && Number.isFinite(last) && last - first <= 86400000;
+    return values.length <= 1;
 }
 function automaticScrapboardPoolKeyForPool(pool) {
     const sample = db.stock.find(item => (pool?.itemIds || []).includes(item.id));
@@ -4697,38 +4694,35 @@ function addItemsToAutomaticScrapboardPool(pool, items) {
 }
 function autoPoolMatchingScrapboardInventory(newItemIds = []) {
     const newIds = new Set(newItemIds);
-    const keys = Array.from(new Set(db.stock.filter(item => newIds.has(item.id)).map(automaticScrapboardPoolKey).filter(Boolean)));
+    const candidates = db.stock.filter(automaticScrapboardPoolCandidate);
+    const keys = Array.from(new Set([
+        ...db.stock.filter(item => newIds.has(item.id)).map(automaticScrapboardPoolKey),
+        ...candidates.map(automaticScrapboardPoolKey)
+    ].filter(Boolean)));
     let pooled = 0;
     keys.forEach(key => {
-        const candidates = db.stock.filter(item => automaticScrapboardPoolCandidate(item) && automaticScrapboardPoolKey(item) === key);
-        const pools = (db.inventoryPools || []).filter(record => record.automatic === true && !record.onHold && inventoryPoolSnapshot(record).weight > 0 && automaticScrapboardPoolKeyForPool(record) === key && automaticScrapboardDatesFitTogether(automaticScrapboardPoolDates(record)));
-        let pool = pools[0] || null;
-        if (pools.length > 1) {
-            pool = mergeInventoryPoolRecords(pools);
-            if (pool)
-                pool.automaticMatchKey = key;
-        }
-        if (pool) {
-            const additions = candidates.filter(item => !pool.itemIds?.includes(item.id) && automaticScrapboardDatesFitTogether([...automaticScrapboardPoolDates(pool), item.date]));
+        const matchingCandidates = candidates.filter(item => automaticScrapboardPoolKey(item) === key);
+        const dates = Array.from(new Set(matchingCandidates.map(item => item.date))).filter(Boolean).sort();
+        dates.forEach(date => {
+            const dayCandidates = matchingCandidates.filter(item => item.date === date);
+            const pools = (db.inventoryPools || []).filter(record => record.automatic === true && !record.onHold && inventoryPoolSnapshot(record).weight > 0 && automaticScrapboardPoolKeyForPool(record) === key && automaticScrapboardPoolDates(record).length === 1 && automaticScrapboardPoolDates(record)[0] === date);
+            let pool = pools[0] || null;
+            if (pools.length > 1) {
+                pool = mergeInventoryPoolRecords(pools);
+                if (pool)
+                    pool.automaticMatchKey = key;
+            }
+            if (!pool && dayCandidates.length < 2)
+                return;
+            if (!pool) {
+                const sample = dayCandidates[0], classificationKey = automaticScrapboardClassificationKey(sample.karat), categoryKey = sample.scrapboardCategoryKey || scrapboardItemCategoryKey(sample.karat) || scrapboardItemCategoryKey(classificationKey), category = scrapboardCategoryEntry(categoryKey, true)?.label || categoryKey;
+                pool = { id: nextSequenceId('POOL', db.inventoryPools), name: `${category} · ${gradeLabel('Scrapboard', classificationKey)}`, metal: 'Scrapboard', karat: classificationKey, scrapboardCategoryKey: categoryKey, automaticMatchKey: key, automatic: true, itemIds: [], originalItems: [], originalWeight: 0, originalCost: 0, onHold: false, inventoryStatus: 'Available', notes: 'Automatically pooled by category and classification per buying date', createdAt: new Date().toISOString(), createdBy: currentUser?.displayName || 'System' };
+                db.inventoryPools.push(pool);
+            }
+            const additions = dayCandidates.filter(item => !pool.itemIds?.includes(item.id));
             addItemsToAutomaticScrapboardPool(pool, additions);
             pooled += additions.length;
-            return;
-        }
-        const candidateDates = Array.from(new Set(candidates.map(item => item.date))).sort();
-        const hasTwoBuyingDates = candidateDates.length >= 2 && automaticScrapboardDatesFitTogether(candidateDates);
-        if (candidates.length < 2 && !hasTwoBuyingDates)
-            return;
-        const selectedDates = hasTwoBuyingDates ? candidateDates : candidateDates.filter(date => date === candidateDates[0]);
-        const additions = candidates.filter(item => selectedDates.includes(item.date));
-        if (additions.length < 2)
-            return;
-        if (!pool) {
-            const sample = candidates[0], classificationKey = automaticScrapboardClassificationKey(sample.karat), categoryKey = sample.scrapboardCategoryKey || scrapboardItemCategoryKey(sample.karat) || scrapboardItemCategoryKey(classificationKey), category = scrapboardCategoryEntry(categoryKey, true)?.label || categoryKey;
-            pool = { id: nextSequenceId('POOL', db.inventoryPools), name: `${category} · ${gradeLabel('Scrapboard', classificationKey)}`, metal: 'Scrapboard', karat: classificationKey, scrapboardCategoryKey: categoryKey, automaticMatchKey: key, automatic: true, itemIds: [], originalItems: [], originalWeight: 0, originalCost: 0, onHold: false, inventoryStatus: 'Available', notes: 'Automatically pooled by category and classification', createdAt: new Date().toISOString(), createdBy: currentUser?.displayName || 'System' };
-            db.inventoryPools.push(pool);
-        }
-        addItemsToAutomaticScrapboardPool(pool, additions);
-        pooled += additions.length;
+        });
     });
     return pooled;
 }
