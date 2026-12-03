@@ -152,7 +152,7 @@ test('dashboard material details include totals grouped by classification', asyn
   assert.match(html, /Gold totals by classification/);
   assert.match(html, /18K/);
   assert.match(html, /14K/);
-  assert.match(html, /4\.00 g/);
+  assert.match(html, /4 g/);
   assert.match(html, /PHP 16,000/);
 });
 
@@ -200,7 +200,7 @@ test('daily inventory totals group every purchase by classification including re
   assert.match(html, /Today's scrapboard totals/);
   assert.match(html, /Today's classifications/);
   assert.match(html, /PHP 16,000/);
-  assert.match(html, /4\.00 g/);
+  assert.match(html, /4 g/);
 });
 
 test('current stock breakdown renders distinct metal section headers', async () => {

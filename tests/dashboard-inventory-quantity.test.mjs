@@ -17,7 +17,7 @@ test('dashboard remaining quantity uses the same pc/kg totals as inventory', asy
   const api = context.quantityTestApi;
   const breakdown = api.breakdown(rows);
 
-  assert.equal(api.format(breakdown), '5.00 pc · 1.50 kg');
+  assert.equal(api.format(breakdown), '5 pc · 1.5 kg');
 });
 
 test('inventory breakdown sorts classifications alphabetically within each material', async () => {

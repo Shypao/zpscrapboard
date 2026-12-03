@@ -25,6 +25,9 @@ async function loadInventoryApi() {
     cashflowCardMarkup,
     toggleCashflowCard,
     cashflowDetailSnapshot,
+    fmtWeight,
+    inventoryQuantityText,
+    purchaseQuantityTotalsText,
     ensureShape,
     renderBuying,
     renderCustomers,
@@ -1260,6 +1263,21 @@ test('inventory offers manual grouping and the combine buying dates action', asy
   assert.match(modal, /Review selected dates/);
 });
 
+test('weight formatting omits unnecessary trailing zeroes', async () => {
+  const api = await loadInventoryApi();
+
+  assert.equal(api.fmtWeight(2), '2 g');
+  assert.equal(api.fmtWeight(2.5), '2.5 g');
+  assert.equal(api.fmtWeight(2.25), '2.25 g');
+  assert.equal(api.inventoryQuantityText(2, 'pc'), '2 pc');
+  assert.equal(api.inventoryQuantityText(2000, 'kg'), '2 kg');
+  assert.equal(api.inventoryQuantityText(2, 'g'), '2 g');
+  assert.equal(api.purchaseQuantityTotalsText([
+    { unit: 'pc', purchaseQuantity: 2 },
+    { unit: 'kg', purchaseQuantity: 2 }
+  ]), '2 pc · 2 kg');
+});
+
 test('inventory displays a pool as one available row with combined weight and cost', async () => {
   const api = await loadInventoryApi();
   const state = stateFixture();
@@ -1274,7 +1292,7 @@ test('inventory displays a pool as one available row with combined weight and co
 
   assert.doesNotMatch(html, />Silver pool</, 'the pool customer cell should remain blank');
   assert.match(html, /POOL-0003/);
-  assert.match(html, /3000\.00 g/);
+  assert.match(html, /3 kg/);
   assert.match(html, /PHP 300,000/);
   assert.match(html, />Available</);
   assert.match(html, />Liquidate<\/button>/);
@@ -1548,7 +1566,7 @@ test('checked inventory pools can be reviewed and merged into one available pool
 
   const modalHtml = api.openPoolMerge(['POOL-0001', 'POOL-0002']);
   assert.match(modalHtml, /Merge 2 selected pools/);
-  assert.match(modalHtml, /5\.00 g/);
+  assert.match(modalHtml, /5 g/);
   assert.match(modalHtml, /PHP 28,000/);
   assert.match(modalHtml, /Confirm merge/);
   assert.match(modalHtml, /POOL-0001 will remain as the pool ID/);
@@ -1674,7 +1692,7 @@ test('an existing pool can be checked with matching inventory and remains one po
 
   assert.match(modal, /Add inventory to POOL-0003/);
   assert.match(modal, /New records<\/span><strong>1/);
-  assert.match(modal, /1500\.00 g/);
+  assert.match(modal, /1,500 g/);
   assert.match(modal, /PHP 150,000\.00/);
   assert.match(modal, />Add to Pool</);
 });
@@ -1812,11 +1830,11 @@ test('same-purity pool counts as one liquidation item and preserves source alloc
   assert.equal(JSON.stringify(batch), JSON.stringify(before));
   assert.doesNotMatch(api.renderLiquidation(), /Totals per karat \/ purity/);
   assert.match(api.renderLiquidation(), /openLiquidationItemBreakdown/);
-  assert.match(api.liquidationBatchWeightOptions(batch), /24K · 8\.00 g/);
+  assert.match(api.liquidationBatchWeightOptions(batch), /24K · 8 g/);
   const breakdown = api.openItemBreakdown(batch.id);
   assert.match(breakdown, /Karat \/ purity/);
   assert.doesNotMatch(breakdown, /Source record|Purchase date|custom-a|custom-b/);
-  assert.match(breakdown, /8\.00 g/);
+  assert.match(breakdown, /8 g/);
   const html = api.openPoolEdit('POOL-CUSTOM');
   assert.match(html, /<h3>Pool item<\/h3>/);
   assert.match(html, /<span>Records<\/span><strong>1<\/strong>/);
@@ -1834,7 +1852,7 @@ test('jewelry pooled inventory uses pieces instead of grams in the edit view', a
   const html = api.openPoolEdit('POOL-CUSTOM');
 
   assert.match(html, /Current quantity \(pc\)/);
-  assert.match(html, /<span>Quantity \(pc\)<\/span><strong>10\.00<\/strong>/);
+  assert.match(html, /<span>Quantity \(pc\)<\/span><strong>10<\/strong>/);
   assert.match(html, /Remaining quantity \(pc\)/);
   assert.doesNotMatch(html, /Current weight \(g\)/);
 });
@@ -1860,12 +1878,12 @@ test('weight dropdown separates karats and quantity breakdown filters to the sel
   api.setState(state);
   const { result } = api.stagePool('POOL-CUSTOM', 10, { name: 'Mixed karat pool', buyer: 'Buyer', notes: '' });
   const options = api.liquidationBatchWeightOptions(result.batch);
-  assert.match(options, /24K · 6\.00 g/);
-  assert.match(options, /22K · 4\.00 g/);
+  assert.match(options, /24K · 6 g/);
+  assert.match(options, /22K · 4 g/);
   const breakdown = api.openItemBreakdown(result.batch.id, 'Gold', '22K');
   assert.match(breakdown, /22K/);
   assert.doesNotMatch(breakdown, /24K|custom-a|custom-b/);
-  assert.match(breakdown, /4\.00 g/);
+  assert.match(breakdown, /4 g/);
 });
 
 test('liquidation grouping keeps separate pools, purities, and individual inventory distinct', async () => {
@@ -1887,7 +1905,7 @@ test('liquidation grouping keeps separate pools, purities, and individual invent
   const modal = api.openItemBreakdown(record.id);
   assert.equal((modal.match(/<tr><td><strong>/g) || []).length, 4);
   assert.equal((modal.match(/Gold 24K<\/strong>/g) || []).length, 3);
-  assert.match(modal, /5\.00 g/);
+  assert.match(modal, /5 g/);
   assert.doesNotMatch(modal, /Source record|custom-a|custom-b|Pooled item|Individual item|POOL-A|POOL-B/);
   const filtered = api.openItemBreakdown(record.id, 'Gold', '24K');
   assert.equal((filtered.match(/<tr><td><strong>/g) || []).length, 3);

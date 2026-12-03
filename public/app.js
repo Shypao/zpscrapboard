@@ -39,8 +39,14 @@ function cashflowDateStr(value = new Date()) {
 }
 function monthStr() { return todayStr().slice(0, 7); }
 function fmtMoney(n) { n = Number(n) || 0; return 'PHP ' + Math.round(n).toLocaleString('en-PH', { maximumFractionDigits: 0 }); }
+function compactQuantityNumber(n, maximumFractionDigits = 2) {
+    const value = Number(n) || 0;
+    return Number(value.toFixed(maximumFractionDigits)).toLocaleString('en-PH', { maximumFractionDigits });
+}
 function fmtMoneyExact(n) { n = Number(n) || 0; return 'PHP ' + n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-function fmtWeight(n) { return (Number(n) || 0).toFixed(2) + ' g'; }
+function fmtWeight(n) {
+    return `${compactQuantityNumber(n, 2)} g`;
+}
 function roundMoney(n) { return Math.round((Number(n) + Number.EPSILON) * 100) / 100; }
 function roundPeso(n) { return Math.round(Number(n) || 0); }
 function roundWeight(n) { return Math.round((Number(n) + Number.EPSILON) * 100) / 100; }
@@ -1394,14 +1400,14 @@ function todayPurchaseMetalSummary(purchases, metal) {
         payout: items.reduce((sum, item) => sum + Number(item.payout || 0), 0)
     };
 }
-function purchaseQuantityTotalsText(purchases, fallback = '0.00 kg') {
+function purchaseQuantityTotalsText(purchases, fallback = '0 kg') {
     const totals = new Map();
     purchases.forEach(item => {
         const unit = item?.unit || 'kg';
         const quantity = Number(item?.purchaseQuantity ?? (unit === 'kg' ? Number(item?.netWeight || 0) / 1000 : Number(item?.netWeight || 0)));
         totals.set(unit, (totals.get(unit) || 0) + quantity);
     });
-    return ['pc', 'kg'].filter(unit => totals.has(unit)).map(unit => `${totals.get(unit).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 3 })} ${unit}`).join(' · ') || fallback;
+    return ['pc', 'kg'].filter(unit => totals.has(unit)).map(unit => `${compactQuantityNumber(totals.get(unit), 3)} ${unit}`).join(' · ') || fallback;
 }
 function inventoryQuantityUnit(item) {
     if (item?.itemType === 'Jewelry')
@@ -1410,11 +1416,12 @@ function inventoryQuantityUnit(item) {
         return scrapboardItems(true).find(entry => entry.key === item.karat)?.unit || 'kg';
     return 'kg';
 }
-function inventoryQuantityText(value, unit) {
-    const quantity = unit === 'kg' ? Number(value || 0) / 1000 : Number(value || 0);
-    return `${quantity.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit}`;
+function inventoryQuantityText(value, unit = 'g') {
+    const normalizedUnit = ['pc', 'kg', 'g'].includes(unit) ? unit : 'g';
+    const quantity = normalizedUnit === 'kg' ? Number(value || 0) / 1000 : Number(value || 0);
+    return `${compactQuantityNumber(quantity, 2)} ${normalizedUnit}`;
 }
-function inventoryQuantityTotalsText(entries, fallback = '0.00 kg') {
+function inventoryQuantityTotalsText(entries, fallback = '0 kg') {
     const totals = new Map();
     entries.forEach(entry => totals.set(entry.unit, (totals.get(entry.unit) || 0) + Number(entry.weight || 0)));
     return ['pc', 'kg'].filter(unit => totals.has(unit)).map(unit => inventoryQuantityText(totals.get(unit), unit)).join(' · ') || fallback;
@@ -5751,12 +5758,13 @@ function openInventoryPoolEdit(id) {
     const quantityLabel = `Quantity (${quantityUnit})`;
     const currentQuantityLabel = `Current quantity (${quantityUnit})`;
     const remainingQuantityLabel = `Remaining quantity (${quantityUnit})`;
-    const quantityValue = value => Number(value || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const quantityValue = value => compactQuantityNumber(quantityUnit === 'kg' ? Number(value || 0) / 1000 : Number(value || 0), 2);
+    const enteredQuantity = quantityUnit === 'kg' ? Number(snapshot.weight || 0) / 1000 : Number(snapshot.weight || 0);
     openAdminEditModal('Edit pooled inventory', `<div class="form-grid">
     <div class="field"><label>Date</label><input id="edit_pool_date" type="date" value="${esc(date)}"></div>
     <div class="field"><label>Classification</label><select id="edit_pool_status">${['Available', 'On Hold'].map(status => `<option ${poolInventoryClassification(pool, snapshot) === status ? 'selected' : ''}>${status}</option>`).join('')}</select></div>
     <div class="field"><label for="edit_pool_karat">Karat / purity</label><select id="edit_pool_karat" ${composition.metal === 'Mixed' ? 'disabled' : ''}>${composition.metal === 'Mixed' ? '<option value="Mixed" selected>Mixed metals / purities</option>' : `${mixedPurities ? '<option value="Mixed" selected>Mixed purities</option>' : ''}${customSelected ? `<option value="${esc(composition.karat)}" selected>${esc(gradeLabel(composition.metal, composition.karat))}</option>` : ''}${gradeKeys.filter(key => (GRADES[composition.metal] || []).includes(key) || customPurityFromKey(key) === null).map(key => `<option value="${esc(key)}" ${!customSelected && key === composition.karat ? 'selected' : ''}>${esc(gradeLabel(composition.metal, key))}</option>`).join('')}`}</select></div>
-    <div class="field"><label>${currentQuantityLabel}</label><input id="edit_pool_weight" type="number" min="0.01" step="0.01" value="${snapshot.weight}"><span class="hint">May be corrected upward or downward. Original purchase quantities and costs stay unchanged.</span></div>
+    <div class="field"><label>${currentQuantityLabel}</label><input id="edit_pool_weight" type="number" min="0.01" step="0.01" value="${enteredQuantity}" data-display-unit="${quantityUnit}"><span class="hint">May be corrected upward or downward. Original purchase quantities and costs stay unchanged.</span></div>
     <div class="field"><label>Remaining cost (PHP)</label><input id="edit_pool_cost" type="number" min="0" step="0.01" value="${snapshot.cost}"></div>
     <div class="field"><label>Payment method</label><input id="edit_pool_payment" value="${esc(sharedPoolItemValue(snapshot.items, 'paymentMethod'))}"></div>
     <div class="field"><label>Staff member</label><input id="edit_pool_staff" value="${esc(sharedPoolItemValue(snapshot.items, 'staff') || currentUser?.displayName || '')}"></div>
@@ -5875,7 +5883,7 @@ async function saveInventoryPoolEdit() {
     const pool = db.inventoryPools.find(item => item.id === editingInventoryPoolId);
     if (!pool)
         return;
-    const items = inventoryPoolItems(pool), targetWeight = Number(val('edit_pool_weight')), targetCost = Number(val('edit_pool_cost'));
+    const items = inventoryPoolItems(pool), itemTypeBefore = sharedPoolItemValue(items, 'itemType') || 'Mixed', quantityUnit = itemTypeBefore === 'Jewelry' ? 'pc' : 'kg', weightInput = document.getElementById('edit_pool_weight'), enteredWeight = Number(val('edit_pool_weight')), targetWeight = weightInput?.dataset?.displayUnit === quantityUnit && quantityUnit === 'kg' ? enteredWeight * 1000 : enteredWeight, targetCost = Number(val('edit_pool_cost'));
     if (!val('edit_pool_date')) {
         toast('Date is required');
         return;
