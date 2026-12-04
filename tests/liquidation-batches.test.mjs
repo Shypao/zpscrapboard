@@ -69,6 +69,7 @@ async function loadInventoryApi() {
       finally {saveDB=originalSave;render=originalRender;toast=originalToast;closeAdminEditModal=originalClose;globalThis.confirm=originalConfirm;}
     },
     renderLiquidation,
+    sortLiquidationDisplayLines,
     async markPaymentPaid(id, saved = true) {
       const originalSave = saveDB, originalRender = render, originalToast = toast;
       saveDB = async () => saved; render = () => ''; toast = () => {};
@@ -832,6 +833,22 @@ test('Liquidation view renders independent batches and their totals', async () =
   assert.doesNotMatch(html, /Buyer offer/i);
   assert.match(html, /PHP 500/);
   assert.match(html, /PHP 800/);
+});
+
+test('Inventory and liquidation rows use the same classification arrangement', async () => {
+  const api = await loadInventoryApi();
+  const state = stateFixture();
+  state.stock = [
+    { id: 'scrap-camera', date: '2026-09-18', customerName: 'Seller C', metal: 'Scrapboard', karat: 'Camera A', itemType: 'Scrap', status: 'For Liquidation', currentWeight: 1, cost: 100 },
+    { id: 'scrap-a3', date: '2026-09-18', customerName: 'Seller A', metal: 'Scrapboard', karat: 'A3(64)', itemType: 'Scrap', status: 'For Liquidation', currentWeight: 1, cost: 100 },
+    { id: 'scrap-27ad', date: '2026-09-18', customerName: 'Seller B', metal: 'Scrapboard', karat: '27AD', itemType: 'Scrap', status: 'For Liquidation', currentWeight: 1, cost: 100 }
+  ];
+  const batch = { id: 'LB-ORDER', name: 'Ordered batch', buyer: 'Buyer', metal: 'Scrapboard', lines: state.stock.map(item => ({ itemId: item.id, weight: 1, cost: 100 })) };
+  api.setState({ ...state, liquidationBatches: [batch] });
+
+  const ordered = api.sortLiquidationDisplayLines(batch.lines.map(line => ({ ...line, displayItem: state.stock.find(item => item.id === line.itemId) })));
+  assert.deepEqual(ordered.map(line => line.displayItem.karat), ['27AD', 'A3(64)', 'Camera A']);
+    assert.match(api.renderLiquidation(), /class="liquidation-batch-karat-totals"/);
 });
 
 test('liquidation badges and totals place custom purities after all standard karats', async () => {

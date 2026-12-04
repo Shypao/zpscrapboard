@@ -4701,6 +4701,18 @@ function liquidationDisplayLines(record,stockById=new Map(db.stock.map(item=>[it
   }
   return rows;
 }
+function sortLiquidationDisplayLines(lines,stockById=new Map()){
+  return lines.slice().sort((a,b)=>{
+    const aItem=a.displayItem||stockById.get(a.itemId)||{},bItem=b.displayItem||stockById.get(b.itemId)||{};
+    const aMetal=String(aItem.metal||''),bMetal=String(bItem.metal||''),metalOrder=aMetal.localeCompare(bMetal,'en',{sensitivity:'base'});
+    if(metalOrder) return metalOrder;
+    const aGrade=gradeLabel(aMetal,a.assay||aItem.karat||''),bGrade=gradeLabel(bMetal,b.assay||bItem.karat||''),gradeOrder=aGrade.localeCompare(bGrade,'en',{numeric:true,sensitivity:'base'});
+    if(gradeOrder) return gradeOrder;
+    const dateOrder=String(aItem.date||'').localeCompare(String(bItem.date||''));
+    if(dateOrder) return dateOrder;
+    return String(aItem.customerName||'').localeCompare(String(bItem.customerName||''),'en',{sensitivity:'base'})||String(a.itemId||'').localeCompare(String(b.itemId||''),'en',{numeric:true,sensitivity:'base'});
+  });
+}
 function liquidationItemCount(record){return record.lines?.length?liquidationDisplayLines(record).length:Number(record.itemCount||0);}
 function liquidationBatchKaratTotals(batch,stockById=new Map(db.stock.map(item=>[item.id,item]))){
   const totals=new Map();
@@ -4730,7 +4742,7 @@ function liquidationBatchWeightOptions(batch,stockById=new Map(db.stock.map(item
 function closeLiquidationItemBreakdown(){document.getElementById('liquidation_item_breakdown')?.remove();}
 function openLiquidationItemBreakdown(batchId,metal='',grade=''){
   const batch=db.liquidationBatches.find(record=>record.id===batchId);if(!batch)return;
-  const rows=liquidationDisplayLines(batch).filter(line=>{
+  const rows=sortLiquidationDisplayLines(liquidationDisplayLines(batch)).filter(line=>{
     const item=line.displayItem||db.stock.find(stock=>stock.id===line.itemId)||{};
     return (!metal||(item.metal||batch.metal)===metal)&&(!grade||(line.assay||item.karat)===grade);
   });
@@ -4772,7 +4784,7 @@ function renderLiquidation(){
     <div class="liquidation-compact-overview"><span><small>Open batches</small><strong>${batches.length}</strong></span><span><small>Items in transit</small><strong>${allLines.length}</strong></span><span><small>Total weight</small><strong>${fmtWeight(totalWeight)}</strong></span><span><small>Total carrying cost</small><strong>${fmtMoney(totalCost)}</strong></span></div>
   </section>
   ${batches.map(batch=>{
-    const lines=liquidationDisplayLines(batch,stockById),cost=lines.reduce((sum,line)=>sum+Number(line.cost||0),0),weight=lines.reduce((sum,line)=>sum+Number(line.weight||0),0);
+    const lines=sortLiquidationDisplayLines(liquidationDisplayLines(batch,stockById),stockById),cost=lines.reduce((sum,line)=>sum+Number(line.cost||0),0),weight=lines.reduce((sum,line)=>sum+Number(line.weight||0),0);
     const minimized=!expandedLiquidationBatches.has(batch.id),batchGradeBadges=liquidationBatchGradeBadges(batch,stockById),karatTotals=liquidationBatchKaratTotals(batch,stockById),displayName=liquidationBatchDisplayName(batch);
     return `<section class="block liquidation-batch-card ${minimized?'is-minimized':''}">
       <div class="batch-head liquidation-batch-head"><div><div class="liquidation-batch-identity"><label class="liquidation-batch-select"><input type="checkbox" onchange="toggleLiquidationBatchMergeSelection('${esc(batch.id)}',this.checked)" ${liquidationBatchMergeSelection.has(batch.id)?'checked':''}> <span>Select batch</span></label><p class="eyebrow">${esc(batch.id)} · ${esc(batch.metal)}</p>${batchGradeBadges}</div>${displayName?`<h2 class="block-title">${esc(displayName)}</h2>`:''}<p class="liquidation-batch-buyer"><span>Assigned buyer</span><strong>${esc(batch.buyer||'—')}</strong>${batch.createdAt?`<small>· Created ${new Date(batch.createdAt).toLocaleString('en-PH',{dateStyle:'medium',timeStyle:'short'})}</small>`:''}</p>${batch.notes?`<p class="liquidation-batch-comment"><strong>Comment:</strong> ${esc(batch.notes)}</p>`:''}</div><div class="form-actions"><button class="btn secondary small" onclick="toggleLiquidationBatchMinimized('${batch.id}')" aria-expanded="${minimized?'false':'true'}">${minimized?'Expand':'Minimize'}</button><button class="btn secondary small" onclick="openLiquidationBatchEdit('${batch.id}')">Edit batch</button><button class="btn secondary small" onclick="returnLiquidationBatch('${batch.id}')">Return to Inventory</button><button class="btn small" onclick="openCompleteLiquidationBatch('${batch.id}')">Record sale</button></div></div>
