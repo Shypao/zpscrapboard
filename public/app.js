@@ -2927,7 +2927,7 @@ function cashflowCardMarkup() {
     const snapshot = currentCashflow?.date === cashflowDate ? currentCashflow : null;
     const centralized = Boolean(snapshot?.centralized);
     const configured = Boolean(snapshot?.configured) && snapshot?.cashOnHand !== null && Number.isFinite(Number(snapshot?.cashOnHand));
-    const balance = centralized ? 'Central master' : configured ? fmtMoney(snapshot.cashOnHand) : 'Not set';
+    const balance = centralized ? fmtMoney(snapshot?.cashOnHand) : configured ? fmtMoney(snapshot.cashOnHand) : 'Not set';
     const updated = snapshot?.setAt ? new Date(snapshot.setAt).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' }) : '';
     return `<section class="cashflow-card ${configured && Number(snapshot.cashOnHand) < 0 ? 'is-negative' : ''} ${cashflowCardMinimized ? 'is-minimized' : ''}">
     <div class="cashflow-main">

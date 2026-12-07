@@ -7,4 +7,6 @@ test('Scrapboard cashflow display reads the Central Hub master', async () => {
   assert.match(app, /CENTRAL_CASHFLOW_URL = 'https:\/\/centralhub\.zpmetals\.co\/api\/cashflow'/);
   assert.match(app, /Central Hub master cashflow/);
   assert.match(app, /CENTRAL_CASHFLOW_URL\}\?date=/);
+  assert.match(app, /centralized\s*\?\s*fmtMoney\(snapshot\?\.cashOnHand\)/);
+  assert.doesNotMatch(app, /centralized\?'Central master'/);
 });
