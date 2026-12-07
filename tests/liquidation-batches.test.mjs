@@ -803,7 +803,6 @@ test('For Liquidation records are excluded from Current Inventory', async () => 
   assert.match(html, /On Hand Seller/);
   assert.doesNotMatch(html, /Transit Seller A/);
   assert.doesNotMatch(html, /Transit Seller B/);
-  assert.match(html, />1<\/div><div class="sub">weight-based records across all dates/);
 });
 
 test('open refining batch records are excluded from Current Inventory', async () => {
@@ -816,7 +815,8 @@ test('open refining batch records are excluded from Current Inventory', async ()
 
   const html = api.renderInventory();
 
-  assert.match(html, /Current records<\/div><div class="value">0<\/div>/);
+  assert.doesNotMatch(html, /Current records/);
+  assert.doesNotMatch(html, /Classification groups/);
   assert.doesNotMatch(html, /Refining Seller/);
 });
 

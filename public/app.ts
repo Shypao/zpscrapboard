@@ -4251,10 +4251,8 @@ function renderInventory(){
     <div class="page-head inventory-overview-head"><div><p class="eyebrow">Across all buying dates</p><h2 class="block-title">Scrapboard Stock Overview</h2><p class="form-note">See the complete available scrapboard inventory before opening the daily records.</p></div></div>
     <div class="inventory-metal-tabs"><strong>View stock</strong>${['All','Scrapboard'].map(metal=>`<button class="${invFilter.metal===metal?'active':''}" onclick="selectInventoryMetalCategory('${metal}')">${metal==='All'?'All scrapboard':metal}</button>`).join('')}</div>
     <div class="stat-row inventory-overview-stats">
-      <div class="stat"><div class="label">Current records</div><div class="value">${breakdownSource.length}</div><div class="sub">weight-based records across all dates</div></div>
       <div class="stat inventory-total-quantity"><div class="label">Total quantity</div><div class="value">${inventoryQuantityTotalsText(breakdown)}</div><div class="sub">remaining current stock</div></div>
       <div class="stat"><div class="label">Total inventory cost</div><div class="value">${fmtMoney(breakdownCost)}</div><div class="sub">combined carrying cost</div></div>
-      <div class="stat"><div class="label">Classification groups</div><div class="value">${breakdown.length}</div><div class="sub">shown in the breakdown below</div></div>
     </div>
     <div class="inventory-breakdown-card">
       <div class="inventory-breakdown-intro"><h2 class="block-title inventory-breakdown-heading">${invFilter.metal==='All'?'All current stock by classification':'Scrapboard inventory by classification'}</h2><p class="form-note inventory-breakdown-caption">Totals below combine every active buying date.</p></div>
