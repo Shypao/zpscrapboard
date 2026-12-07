@@ -1102,7 +1102,7 @@ function inventoryQuantityBreakdown(entries,metal='All'){
   entries.filter(item=>metal==='All'||item.metal===metal).forEach(item=>{
     const unit=inventoryQuantityUnit(item);
     const key=`${item.metal}|${item.karat}`;
-    const entry=breakdownMap.get(key)||{metal:item.metal,karat:item.karat,unit,count:0,weight:0,cost:0};
+    const entry=breakdownMap.get(key)||{metal:item.metal,karat:item.karat,scrapboardCategoryKey:item.scrapboardCategoryKey||(item.metal==='Scrapboard'?scrapboardItemCategoryKey(item.karat):''),unit,count:0,weight:0,cost:0};
     if(entry.unit!==unit) entry.unit='kg';
     entry.count+=1;
     entry.weight+=Number(item.currentWeight||0);
@@ -1112,7 +1112,8 @@ function inventoryQuantityBreakdown(entries,metal='All'){
   return Array.from(breakdownMap.values());
 }
 function sortInventoryBreakdown(entries){
-  return entries.slice().sort((a,b)=>String(a.metal||'').localeCompare(String(b.metal||''),'en',{sensitivity:'base'})||gradeLabel(String(a.metal||''),String(a.karat||'')).localeCompare(gradeLabel(String(b.metal||''),String(b.karat||'')),'en',{numeric:true,sensitivity:'base'}));
+  const icFirst=entry=>entry?.metal==='Scrapboard'&&String(entry.scrapboardCategoryKey||'').toLowerCase().startsWith('ic chips')?0:1;
+  return entries.slice().sort((a,b)=>String(a.metal||'').localeCompare(String(b.metal||''),'en',{sensitivity:'base'})||(a.metal==='Scrapboard'&&b.metal==='Scrapboard'?icFirst(a)-icFirst(b):0)||gradeLabel(String(a.metal||''),String(a.karat||'')).localeCompare(gradeLabel(String(b.metal||''),String(b.karat||'')),'en',{numeric:true,sensitivity:'base'}));
 }
 function dailyMetalPurityBreakdownMarkup(items,metal){
   const totals=purchaseTotalsByPurity(items);

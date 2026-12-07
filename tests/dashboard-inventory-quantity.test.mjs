@@ -39,3 +39,18 @@ test('inventory breakdown sorts classifications alphabetically within each mater
     'Gold:10K', 'Gold:18K', 'Scrapboard:27AD', 'Scrapboard:9863A / 9832A', 'Scrapboard:Camera A'
   ]);
 });
+
+test('inventory breakdown puts IC classifications before non-IC classifications', async () => {
+  const source = (await readFile(new URL('../public/app.js', import.meta.url), 'utf8'))
+    .replace(/initializeAuth\(\);\s*$/, '');
+  const context = vm.createContext({ console, Intl, Date });
+  vm.runInContext(`${source}\n;globalThis.quantityTestApi = { sort: sortInventoryBreakdown };`, context);
+
+  const rows = [
+    { metal: 'Scrapboard', karat: '27 board', scrapboardCategoryKey: 'Whole boards', count: 1, weight: 1, unit: 'pc', cost: 100 },
+    { metal: 'Scrapboard', karat: 'A1(16)', scrapboardCategoryKey: 'IC Chips · Coded', count: 1, weight: 1, unit: 'pc', cost: 100 }
+  ];
+
+  const sorted = context.quantityTestApi.sort(rows);
+  assert.deepEqual(sorted.map(row => row.karat), ['A1(16)', '27 board']);
+});
