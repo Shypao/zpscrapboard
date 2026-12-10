@@ -679,6 +679,16 @@ test('scrapboard buying inventory and reports do not expose refining controls', 
   assert.doesNotMatch(visibleUi, /prepareInventoryForRefining/i);
 });
 
+test('Buying hides the cashflow card for both Admin and Staff', async () => {
+  const api = await loadCustomItemApi();
+
+  api.setAdmin();
+  assert.doesNotMatch(api.renderBuying(), /buying_cashflow_card|cashflow-card/);
+
+  api.setStaff();
+  assert.doesNotMatch(api.renderBuying(), /buying_cashflow_card|cashflow-card/);
+});
+
 test('Buying uses category buttons and searchable classifications instead of a dropdown', async () => {
   const api = await loadCustomItemApi();
   api.setAdmin();

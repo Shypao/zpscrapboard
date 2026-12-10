@@ -3407,7 +3407,6 @@ function renderBuying() {
     const rateOverridden = Boolean(rateObj && savedRateOverride && rate !== systemRate);
     const suggested = roundPeso(net * rate);
     return `
-  <div id="buying_cashflow_card">${cashflowCardMarkup()}</div>
   <section class="block buying-workflow">
     <div class="buying-step" id="buying_customer_step">
       <div class="step-number">1</div>
@@ -8222,7 +8221,7 @@ function renderBuying() {
     rollDefaultBuyingDraftDateForward();
     const activeItems = scrapboardItems();
     if (!activeItems.length)
-        return `<div id="buying_cashflow_card">${cashflowCardMarkup()}</div><section class="block"><h2 class="block-title">No active scrapboard items</h2><p class="form-note">Ask an administrator to activate an item in Daily Rates before recording a purchase.</p></section>`;
+        return `<section class="block"><h2 class="block-title">No active scrapboard items</h2><p class="form-note">Ask an administrator to activate an item in Daily Rates before recording a purchase.</p></section>`;
     const sellerName = buyingDraftValue('b_seller_name');
     const savedCustomer = db.customers.find(customer => String(customer.name).trim().toLowerCase() === sellerName.trim().toLowerCase());
     const customerStatus = !sellerName ? 'Optional — leave blank for a walk-in seller.' : savedCustomer ? `Using saved seller: ${savedCustomer.name}` : `“${sellerName}” will be saved as a new seller.`;
@@ -8238,8 +8237,7 @@ function renderBuying() {
     const sections = scrapboardBuyingSections(activeItems);
     const selectedSection = sections.find(section => section.items.some(option => option.key === key)) || sections[0];
     const selectedSearchLabel = scrapboardBuyingSearchLabel(item);
-    return `<div id="buying_cashflow_card">${cashflowCardMarkup()}</div>
-  <section class="block buying-workflow">
+    return `<section class="block buying-workflow">
     <div class="buying-step" id="buying_customer_step"><div class="step-number">1</div><div class="step-content">
       <h2>Seller &amp; payment</h2><p>Record who brought the items and how the payout will be released.</p>
       <div class="form-grid buying-customer-grid">
