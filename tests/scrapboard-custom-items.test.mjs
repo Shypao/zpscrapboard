@@ -501,7 +501,7 @@ test('item editor exposes label category unit active state and safe delete rules
   assert.match(api.itemEditor(key), />Activate</);
 });
 
-test('catalog cards expose direct delete only when validation allows it', async () => {
+test('catalog cards expose direct delete for built-ins while blocking referenced custom items', async () => {
   const api = await loadCustomItemApi();
   api.setAdmin();
   await api.addCategory('Empty Direct Delete');
@@ -512,13 +512,14 @@ test('catalog cards expose direct delete only when validation allows it', async 
 
   api.referenceItem('A6');
   html = api.renderRates();
-  assert.match(html, /confirmDeleteScrapboardItem\('A6'\)[^>]*disabled[^>]*>Delete<\/button>/);
+  assert.match(html, /confirmDeleteScrapboardItem\('A6'\)[^>]*>Delete<\/button>/);
 });
 
-test('unused built-in items can be permanently deleted while keeping their archived label', async () => {
+test('built-in items can be removed from the catalog while keeping their archived label', async () => {
   const api = await loadCustomItemApi();
   api.setAdmin();
 
+  api.referenceItem('A6');
   assert.equal(await api.deleteItem('A6'), true);
   assert.equal(api.catalog(true).some(item => item.key === 'A6'), false);
   assert.equal(api.label('A6'), 'A6');

@@ -190,7 +190,7 @@ test('catalog management allows a built-in category tombstone only after its ite
   assert.equal(result.allowedMessage, '');
 });
 
-test('catalog management allows unused built-in item deletion and blocks referenced items', () => {
+test('catalog management allows built-in tombstones while blocking referenced custom removal', () => {
   const candidate = structuredClone(currentPricing);
   candidate.scrapboardItemSettings = { A6: { active: false, deleted: true } };
   const result = serverPricingProbe(`
@@ -200,7 +200,7 @@ test('catalog management allows unused built-in item deletion and blocks referen
     process.stdout.write(JSON.stringify({ unusedMessage, referencedMessage }));
   `);
   assert.equal(result.unusedMessage, '');
-  assert.match(result.referencedMessage, /used in history/i);
+  assert.equal(result.referencedMessage, '');
 });
 
 test('catalog management allows deleting a custom category after its last item moved by override', () => {

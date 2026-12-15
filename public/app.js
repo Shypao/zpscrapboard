@@ -793,7 +793,7 @@ function deleteScrapboardItem(key) {
             return false;
         const custom = (db.pricing.customScrapboardItems || []).find(item => item.key === key);
         const builtIn = SCRAPBOARD_ITEMS.find(item => item.key === key);
-        if ((!custom && !builtIn) || scrapboardCatalogReferenced(key))
+    if ((!custom && !builtIn) || (custom && scrapboardCatalogReferenced(key)))
             return false;
         const before = catalogPricingSnapshot();
         const settings = { ...(db.pricing.scrapboardItemSettings || {}) };
@@ -1746,11 +1746,12 @@ function scrapboardCategoryCanDelete(key) {
     return Boolean(category && !scrapboardCategoryItems(category.key).length);
 }
 function scrapboardItemCanDelete(key) {
-    return Boolean(rawScrapboardItems().some(item => item.key === key) && !scrapboardCatalogReferenced(key));
+    const item = rawScrapboardItems().find(entry => entry.key === key);
+    return Boolean(item && (SCRAPBOARD_ITEMS.some(entry => entry.key === key) || !scrapboardCatalogReferenced(key)));
 }
 function scrapboardItemDeleteButton(key, context = 'card') {
     const token = catalogActionToken(key), allowed = scrapboardItemCanDelete(key), label = context === 'editor' ? 'Delete permanently' : 'Delete';
-    return `<button class="btn danger small" type="button" onclick="confirmDeleteScrapboardItem('${token}')"${allowed ? '' : ' disabled title="This item is already used in history and cannot be deleted"'}>${label}</button>`;
+    return `<button class="btn danger small" type="button" onclick="confirmDeleteScrapboardItem('${token}')"${allowed ? '' : ' disabled title="This custom item is already used in history and cannot be deleted"'}>${label}</button>`;
 }
 let scrapboardCatalogExpanded = false;
 function rememberScrapboardCatalogExpanded(expanded) { scrapboardCatalogExpanded = Boolean(expanded); }
@@ -1996,7 +1997,7 @@ async function confirmDeleteScrapboardItem(token) {
     if (!item || !confirm(`Permanently delete “${item.label}”?`))
         return;
     if (!await deleteScrapboardItem(key)) {
-        toast('This item cannot be deleted because it is built-in or used in history');
+        toast('This custom item cannot be deleted while it is used in history');
         return;
     }
     closeScrapboardCatalogEditor();

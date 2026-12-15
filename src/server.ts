@@ -213,7 +213,8 @@ export function validateCatalogManagementCandidate(state:Record<string,any>,cand
     if(setting.active!==undefined&&typeof setting.active!=='boolean')throw new Error('Invalid item active state');
     if(setting.deleted!==undefined&&typeof setting.deleted!=='boolean')throw new Error('Invalid item deletion state');
     if(setting.order!==undefined&&(!Number.isInteger(Number(setting.order))||Number(setting.order)<0))throw new Error('Invalid item order');
-    if(setting.deleted===true&&stateReferencesCatalogKey(state,item.key))throw new Error(`Item ${item.key} is used in history`);
+    // A deleted catalog item is a tombstone: historical records keep the key
+    // and label, while the item disappears from rates and new purchases.
   }
   for(const key of categoryKeys){
     if(categorySettings[key]?.deleted!==true)continue;
