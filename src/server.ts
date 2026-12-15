@@ -200,16 +200,16 @@ export function validateCatalogManagementCandidate(state:Record<string,any>,cand
     if(!key||customItemKeys.has(key)||Object.prototype.hasOwnProperty.call(DEFAULT_SCRAPBOARD_RATES,key))throw new Error('Duplicate or invalid item key');
     customItemKeys.add(key);
     if(!normalizedCatalogLabel(setting.label||item.label))throw new Error('Invalid item label');
-    if(!['kg','pc'].includes(String(setting.unit||item.unit)))throw new Error('Invalid item unit');
+    if(!['kg','g','pc'].includes(String(setting.unit||item.unit)))throw new Error('Invalid item unit');
     if(!categoryKeys.includes(String(setting.group||item.group)))throw new Error('Invalid item category');
   }
-  const allItems=[...DEFAULT_SCRAPBOARD_ITEMS,...customItems.map(item=>({key:String(item.key),label:normalizedCatalogLabel(item.label),group:String(item.group),unit:String(item.unit) as 'kg'|'pc'}))];
+  const allItems=[...DEFAULT_SCRAPBOARD_ITEMS,...customItems.map(item=>({key:String(item.key),label:normalizedCatalogLabel(item.label),group:String(item.group),unit:String(item.unit) as 'kg'|'g'|'pc'}))];
   const itemKeys=new Set(allItems.map(item=>item.key));
   if(Object.keys(itemSettings).some(key=>!itemKeys.has(key)))throw new Error('Invalid item setting');
   for(const item of allItems){
     const setting=itemSettings[item.key]||{},label=normalizedCatalogLabel(setting.label)||item.label,group=String(setting.group||item.group),unit=String(setting.unit||item.unit);
     if(!categoryKeys.includes(group))throw new Error('Invalid item category');
-    if(!['kg','pc'].includes(unit))throw new Error('Invalid item unit');
+    if(!['kg','g','pc'].includes(unit))throw new Error('Invalid item unit');
     if(setting.active!==undefined&&typeof setting.active!=='boolean')throw new Error('Invalid item active state');
     if(setting.deleted!==undefined&&typeof setting.deleted!=='boolean')throw new Error('Invalid item deletion state');
     if(setting.order!==undefined&&(!Number.isInteger(Number(setting.order))||Number(setting.order)<0))throw new Error('Invalid item order');

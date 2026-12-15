@@ -181,6 +181,16 @@ test('only unused custom entries can be permanently deleted', async () => {
   assert.equal(api.catalog().some(item => item.key === key), false);
 });
 
+test('catalog supports grams as a buying unit', async () => {
+  const api = await loadCustomItemApi();
+  api.setAdmin();
+  await api.addCategory('Measured Parts');
+  assert.equal(await api.addItem('Measured Parts', 'Gram Part', 'g', 2), true);
+  const item = api.customItems()[0];
+  assert.equal(api.catalog(true).find(entry => entry.key === item.key).unit, 'g');
+  assert.match(api.itemEditor(item.key), /<option value="g" selected>g<\/option>/);
+});
+
 test('unused custom item and then its empty category can be permanently deleted', async () => {
   const api = await loadCustomItemApi();
   api.setAdmin();

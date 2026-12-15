@@ -518,7 +518,7 @@ function scrapboardItems(includeInactive=false){
     const category=scrapboardCategoryEntry(setting.group||item.group,true)||scrapboardCategoryEntry(item.group,true);
     const ownActive=setting.active!==false,deleted=setting.deleted===true,active=!deleted&&ownActive&&category?.active!==false;
     const configuredOrder=Number(setting.order),order=Number.isInteger(configuredOrder)&&configuredOrder>=0?configuredOrder:index;
-    const resolved={...item,label:normalizedCatalogName(setting.label)||item.label,unit:['kg','pc'].includes(setting.unit)?setting.unit:item.unit,group:category?.label||item.group,categoryKey:category?.key||item.group,order,rawOrder:index};
+    const resolved={...item,label:normalizedCatalogName(setting.label)||item.label,unit:['kg','g','pc'].includes(setting.unit)?setting.unit:item.unit,group:category?.label||item.group,categoryKey:category?.key||item.group,order,rawOrder:index};
     return {...resolved,ownActive,active,deleted};
   }).filter(item=>!item.deleted&&(includeInactive||item.active)).sort((a,b)=>(categoryOrder.get(a.categoryKey)??999)-(categoryOrder.get(b.categoryKey)??999)||a.order-b.order||a.rawOrder-b.rawOrder).map(item=>{
     const {categoryKey,order,rawOrder,deleted,...orderedItem}=item;
@@ -562,7 +562,7 @@ function addScrapboardItem(category,name,unit,rate){ return queueScrapboardCatal
   if(!isAdmin()) return false;
   const group=normalizedCatalogName(category),label=normalizedCatalogName(name),normalizedUnit=String(unit||'').toLowerCase(),numericRate=Number(rate);
   const resolvedCategory=scrapboardCategoryEntry(group);
-  if(!resolvedCategory||!label||!['kg','pc'].includes(normalizedUnit)||!Number.isInteger(numericRate)||numericRate<=0) return false;
+  if(!resolvedCategory||!label||!['kg','g','pc'].includes(normalizedUnit)||!Number.isInteger(numericRate)||numericRate<=0) return false;
   const beforeItems=[...(db.pricing.customScrapboardItems||[])],beforeRates={...(db.pricing.scrapboardRates||{})},beforeBulkRates={...(db.pricing.scrapboardBulkRates||{})};
   const item={key:customScrapboardKey(label),label,rate:numericRate,unit:normalizedUnit,group:resolvedCategory.key};
   db.pricing.customScrapboardItems=[...beforeItems,item];
@@ -609,7 +609,7 @@ function editScrapboardItem(key,changes){ return queueScrapboardCatalogMutation(
   if(!isAdmin()) return false;
   const current=scrapboardItems(true).find(item=>item.key===key),category=scrapboardCategoryEntry(changes?.group,true);
   const label=normalizedCatalogName(changes?.label),unit=String(changes?.unit||'').toLowerCase();
-  if(!current||!category||!label||!['kg','pc'].includes(unit)) return false;
+  if(!current||!category||!label||!['kg','g','pc'].includes(unit)) return false;
   const before=catalogPricingSnapshot();
   const currentSetting=catalogOwnSetting(db.pricing.scrapboardItemSettings||{},key),currentCategory=scrapboardItemCategoryKey(key);
   const order=currentCategory===category.key?currentSetting.order:scrapboardCategoryItems(category.key).length;
@@ -1080,7 +1080,7 @@ function purchaseQuantityTotalsText(purchases,fallback='0 kg'){
     const quantity=Number(item?.purchaseQuantity??(unit==='kg'?Number(item?.netWeight||0)/1000:Number(item?.netWeight||0)));
     totals.set(unit,(totals.get(unit)||0)+quantity);
   });
-  return ['pc','kg'].filter(unit=>totals.has(unit)).map(unit=>`${compactQuantityNumber(totals.get(unit),3)} ${unit}`).join(' · ')||fallback;
+  return ['pc','kg','g'].filter(unit=>totals.has(unit)).map(unit=>`${compactQuantityNumber(totals.get(unit),3)} ${unit}`).join(' · ')||fallback;
 }
 function inventoryQuantityUnit(item){
   if(item?.itemType==='Jewelry') return 'pc';
@@ -1095,7 +1095,7 @@ function inventoryQuantityText(value,unit='g'){
 function inventoryQuantityTotalsText(entries,fallback='0 kg'){
   const totals=new Map();
   entries.forEach(entry=>totals.set(entry.unit,(totals.get(entry.unit)||0)+Number(entry.weight||0)));
-  return ['pc','kg'].filter(unit=>totals.has(unit)).map(unit=>inventoryQuantityText(totals.get(unit),unit)).join(' · ')||fallback;
+  return ['pc','kg','g'].filter(unit=>totals.has(unit)).map(unit=>inventoryQuantityText(totals.get(unit),unit)).join(' · ')||fallback;
 }
 function inventoryQuantityBreakdown(entries,metal='All'){
   const breakdownMap=new Map();
@@ -1504,7 +1504,7 @@ function scrapboardItemEditorMarkup(key){
   if(!item) return '';
   const categoryKey=scrapboardItemCategoryKey(key),token=catalogActionToken(key),toggleLabel=item.ownActive?'Deactivate':'Activate';
   const categories=scrapboardCategoryEntries(true);
-  return `<div class="edit-modal scrap-catalog-modal" role="dialog" aria-modal="true" aria-labelledby="scrap_item_editor_title"><div class="summary-modal-head"><div><div class="eyebrow">Catalog management</div><h2 id="scrap_item_editor_title">Edit item</h2></div><button type="button" class="modal-close" onclick="closeScrapboardCatalogEditor()" aria-label="Close">×</button></div><div class="form-grid"><div class="field span-2"><label for="scrap_item_label">Item name</label><input id="scrap_item_label" maxlength="100" value="${esc(item.label)}"></div><div class="field"><label for="scrap_item_category">Category</label><select id="scrap_item_category">${scrapboardCategoryOptions(categories,categoryKey)}</select></div><div class="field"><label for="scrap_item_unit">Buying unit</label><select id="scrap_item_unit"><option value="kg" ${item.unit==='kg'?'selected':''}>kg</option><option value="pc" ${item.unit==='pc'?'selected':''}>pc</option></select></div></div><p class="form-note">Deactivated items remain available in transaction history but cannot be selected for new purchases.</p><div class="form-actions scrap-catalog-modal-actions">${scrapboardItemDeleteButton(key,'editor')}<button type="button" class="btn secondary" onclick="toggleScrapboardItem('${token}')">${toggleLabel}</button><button type="button" class="btn" onclick="saveScrapboardItemEditor('${token}')">Save item</button></div></div>`;
+  return `<div class="edit-modal scrap-catalog-modal" role="dialog" aria-modal="true" aria-labelledby="scrap_item_editor_title"><div class="summary-modal-head"><div><div class="eyebrow">Catalog management</div><h2 id="scrap_item_editor_title">Edit item</h2></div><button type="button" class="modal-close" onclick="closeScrapboardCatalogEditor()" aria-label="Close">×</button></div><div class="form-grid"><div class="field span-2"><label for="scrap_item_label">Item name</label><input id="scrap_item_label" maxlength="100" value="${esc(item.label)}"></div><div class="field"><label for="scrap_item_category">Category</label><select id="scrap_item_category">${scrapboardCategoryOptions(categories,categoryKey)}</select></div><div class="field"><label for="scrap_item_unit">Buying unit</label><select id="scrap_item_unit"><option value="kg" ${item.unit==='kg'?'selected':''}>kg</option><option value="g" ${item.unit==='g'?'selected':''}>g</option><option value="pc" ${item.unit==='pc'?'selected':''}>pc</option></select></div></div><p class="form-note">Deactivated items remain available in transaction history but cannot be selected for new purchases.</p><div class="form-actions scrap-catalog-modal-actions">${scrapboardItemDeleteButton(key,'editor')}<button type="button" class="btn secondary" onclick="toggleScrapboardItem('${token}')">${toggleLabel}</button><button type="button" class="btn" onclick="saveScrapboardItemEditor('${token}')">Save item</button></div></div>`;
 }
 function closeScrapboardCatalogEditor(){ document.getElementById('scrapboard_catalog_editor')?.remove(); }
 function openScrapboardCatalogModal(markup){
@@ -1568,7 +1568,7 @@ function renderRates(){
   </section>${scrapboardRateSheetToggleMarkup('rates')}
   ${isAdmin()?`<section class="scrap-quick-add"><div><div class="eyebrow">Quick add</div><h2>Add categories and buying items</h2><p>New items are saved to the shared rate list and appear automatically on the Buying page.</p></div><div class="scrap-quick-add-grid">
     <div class="scrap-quick-add-form"><h3>New category</h3><div class="field"><label for="quick_add_category_name">Category name</label><input id="quick_add_category_name" maxlength="80" placeholder="e.g. Charger boards"></div><button class="btn secondary small" type="button" onclick="submitScrapboardCategory()">Add category</button></div>
-    <div class="scrap-quick-add-form"><h3>New item</h3><div class="field"><label for="quick_add_item_category">Category</label><select id="quick_add_item_category" onchange="syncQuickAddScrapboardSubcategory()">${scrapboardQuickAddCategoryOptions()}</select></div><div class="field" id="quick_add_item_subcategory_field"><label for="quick_add_item_subcategory">IC Chips classification</label><select id="quick_add_item_subcategory">${scrapboardQuickAddSubcategoryOptions()}</select></div><div class="field"><label for="quick_add_item_name">Item name</label><input id="quick_add_item_name" maxlength="100" placeholder="e.g. Type-C port"></div><div class="scrap-quick-add-row"><div class="field"><label for="quick_add_item_unit">Unit</label><select id="quick_add_item_unit"><option value="kg">kg</option><option value="pc">pc</option></select></div><div class="field"><label for="quick_add_item_rate">Starting rate</label><input id="quick_add_item_rate" type="number" min="1" step="1" placeholder="0"></div></div><button class="btn secondary small" type="button" onclick="submitScrapboardItem()">Add item</button></div>
+    <div class="scrap-quick-add-form"><h3>New item</h3><div class="field"><label for="quick_add_item_category">Category</label><select id="quick_add_item_category" onchange="syncQuickAddScrapboardSubcategory()">${scrapboardQuickAddCategoryOptions()}</select></div><div class="field" id="quick_add_item_subcategory_field"><label for="quick_add_item_subcategory">IC Chips classification</label><select id="quick_add_item_subcategory">${scrapboardQuickAddSubcategoryOptions()}</select></div><div class="field"><label for="quick_add_item_name">Item name</label><input id="quick_add_item_name" maxlength="100" placeholder="e.g. Type-C port"></div><div class="scrap-quick-add-row"><div class="field"><label for="quick_add_item_unit">Unit</label><select id="quick_add_item_unit"><option value="kg">kg</option><option value="g">g</option><option value="pc">pc</option></select></div><div class="field"><label for="quick_add_item_rate">Starting rate</label><input id="quick_add_item_rate" type="number" min="1" step="1" placeholder="0"></div></div><button class="btn secondary small" type="button" onclick="submitScrapboardItem()">Add item</button></div>
   </div></section>${scrapboardCatalogManagementMarkup()}`:''}
   ${sections.map(section=>`<section class="scrap-rate-section"><h3>${esc(section.label)}</h3>${section.groups.map(group=>`<div class="scrap-rate-subsection">${group.label?`<h4>${esc(group.label)}</h4>`:''}<div class="scrap-rate-grid">
     ${group.items.map(item=>`<div class="scrap-rate-card"><div><label for="scrap_rate_${item.key}">${esc(item.label)}</label><small>Philippine peso / ${item.unit}</small></div><div class="scrap-rate-input"><span>₱</span><input id="scrap_rate_${item.key}" type="number" min="1" step="1" value="${roundPeso(rateMap?.[item.key]||item.rate)}" ${editable?'':'readonly aria-readonly="true"'}></div></div>`).join('')}
@@ -5912,9 +5912,9 @@ function purchaseQuantityLabel(item){
   return `${quantity.toLocaleString('en-PH',{maximumFractionDigits:2})} ${item.unit||'pc'}`;
 }
 function scrapboardQuantityConversion(unit,entered,rate,inputUnit=''){
-  const isKg=unit==='kg',normalizedInputUnit=isKg&&(inputUnit==='kg'||inputUnit==='g')?inputUnit:isKg?'g':'pc',inputQuantity=Number(entered)||0;
+  const isKg=unit==='kg',isGram=unit==='g',normalizedInputUnit=isKg&&(inputUnit==='kg'||inputUnit==='g')?inputUnit:isKg?'g':isGram?'g':'pc',inputQuantity=Number(entered)||0;
   const purchaseQuantity=isKg?(normalizedInputUnit==='kg'?inputQuantity:inputQuantity/1000):inputQuantity;
-  return {inputQuantity,purchaseQuantity,inventoryWeight:isKg?purchaseQuantity*1000:inputQuantity,suggestedAmount:roundMoney(purchaseQuantity*(Number(rate)||0)),inputUnit:normalizedInputUnit,storedUnit:isKg?'kg':'pc'};
+  return {inputQuantity,purchaseQuantity,inventoryWeight:isKg?purchaseQuantity*1000:inputQuantity,suggestedAmount:roundMoney(purchaseQuantity*(Number(rate)||0)),inputUnit:normalizedInputUnit,storedUnit:isKg?'kg':isGram?'g':'pc'};
 }
 function scrapboardBuyingSections(items=scrapboardItems()){
   const sections=[];
@@ -5973,7 +5973,7 @@ function renderBuying(){
   const key=activeItems.some(item=>item.key===requested)?requested:activeItems[0].key;
   const buyingRateSheet=normalizedScrapboardRateSheet(buyingDraftValue('b_rate_sheet','normal'));
   const item=scrapboardItem(key),rateObj=activeRate('Scrapboard',key,buyingRateSheet);
-  const quantityValue=buyingDraftValue('b_gross'),quantity=parseFloat(quantityValue)||0,quantityInputUnit=item.unit==='kg'&&buyingDraftValue('b_quantity_unit','g')==='kg'?'kg':item.unit==='kg'?'g':'pc';
+  const quantityValue=buyingDraftValue('b_gross'),quantity=parseFloat(quantityValue)||0,quantityInputUnit=item.unit==='kg'&&buyingDraftValue('b_quantity_unit','g')==='kg'?'kg':item.unit==='kg'||item.unit==='g'?'g':'pc';
   const systemRate=roundPeso(rateObj?.rate||0),enteredRate=buyingDraftValue('b_rate'),parsedRate=Number(enteredRate);
   const rateOverrideAllowed=canOverrideBuyingRate(),savedOverride=rateOverrideAllowed&&buyingDraftForm.b_rate_overridden==='true';
   const rate=savedOverride&&enteredRate!==''&&Number.isFinite(parsedRate)?roundPeso(parsedRate):systemRate;
@@ -5997,7 +5997,7 @@ function renderBuying(){
         <input id="b_metal" type="hidden" value="Scrapboard"><input id="b_itemtype" type="hidden" value="Scrapboard"><input id="b_ded" type="hidden" value="0"><input id="b_status" type="hidden" value="Available"><input id="b_rate_sheet" type="hidden" value="${buyingRateSheet}">
         <div class="field scrap-item-picker"><label>Scrapboard category</label><div class="scrap-category-choices" role="group" aria-label="Scrapboard categories">${sections.map(section=>`<button type="button" class="scrap-category-choice ${section.label===selectedSection.label?'is-active':''}" aria-pressed="${section.label===selectedSection.label}" onclick="setScrapboardBuyingCategory('${encodeURIComponent(section.label)}')"><span>${esc(section.label)}</span><small>${section.items.length}</small></button>`).join('')}</div></div>
         <div class="field scrap-classification-search"><label for="b_item_search">Search classification</label><input id="b_karat" type="hidden" value="${esc(key)}"><div class="scrap-search-combobox"><input id="b_item_search" value="${esc(selectedSearchLabel)}" data-selected-label="${esc(selectedSearchLabel)}" placeholder="Type a classification" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="b_item_search_results" onfocus="openScrapboardBuyingSearch(this)" oninput="filterScrapboardBuyingItems(this.value)" onblur="closeScrapboardBuyingSearchSoon()"><div id="b_item_search_results" class="scrap-search-results is-hidden" role="listbox">${selectedSection.items.map(option=>`<button type="button" role="option" aria-selected="${option.key===key}" data-scrap-search-item onclick="selectScrapboardBuyingItem('${encodeURIComponent(option.key)}')"><span><strong>${esc(option.label)}</strong>${option.subcategory?`<small>${esc(option.subcategory)}</small>`:''}</span><b>${fmtMoney(scrapboardRateMap(buyingRateSheet)?.[option.key]||option.rate)}/${option.unit}</b></button>`).join('')}<div class="scrap-search-empty is-hidden" data-scrap-search-empty>No matching classification</div></div></div><span class="scrap-rate-note">Selected: ${esc(selectedSection.label)} · ${esc(selectedSearchLabel)}</span></div>
-        <div class="field scrap-quantity-field"><label for="b_gross">Quantity (${quantityConversion.inputUnit})</label><div class="scrap-quantity-wrap"><input id="b_gross" type="number" min="0" step="${quantityConversion.inputUnit==='kg'?'0.001':'1'}" value="${esc(quantityValue)}" placeholder="0" oninput="recalcBuying();scheduleBuyingDraftSave()">${item.unit==='kg'?`<div class="scrap-unit-toggle" role="group" aria-label="Quantity unit"><button type="button" class="${quantityConversion.inputUnit==='g'?'is-active':''}" onclick="setScrapboardQuantityUnit('g')">g</button><button type="button" class="${quantityConversion.inputUnit==='kg'?'is-active':''}" onclick="setScrapboardQuantityUnit('kg')">kg</button></div>`:`<span class="scrap-unit" id="scrap_unit">pc</span>`}</div><span class="scrap-rate-note">Rate is per ${item.unit==='kg'?'kilogram':'piece'}.</span></div>
+        <div class="field scrap-quantity-field"><label for="b_gross">Quantity (${quantityConversion.inputUnit})</label><div class="scrap-quantity-wrap"><input id="b_gross" type="number" min="0" step="${quantityConversion.inputUnit==='kg'?'0.001':'0.01'}" value="${esc(quantityValue)}" placeholder="0" oninput="recalcBuying();scheduleBuyingDraftSave()">${item.unit==='kg'?`<div class="scrap-unit-toggle" role="group" aria-label="Quantity unit"><button type="button" class="${quantityConversion.inputUnit==='g'?'is-active':''}" onclick="setScrapboardQuantityUnit('g')">g</button><button type="button" class="${quantityConversion.inputUnit==='kg'?'is-active':''}" onclick="setScrapboardQuantityUnit('kg')">kg</button></div>`:`<span class="scrap-unit" id="scrap_unit">${item.unit}</span>`}</div><span class="scrap-rate-note">Rate is per ${item.unit==='kg'?'kilogram':item.unit==='g'?'gram':'piece'}.</span></div>
       </div>
       <div class="payout-calculator">
         <div><span>Quantity</span><strong id="b_net_display">${quantityConversion.inputQuantity.toLocaleString('en-PH',{maximumFractionDigits:2})} ${quantityConversion.inputUnit}${item.unit==='kg'?` (${quantityConversion.purchaseQuantity.toLocaleString('en-PH',{maximumFractionDigits:3})} kg)`:''}</strong></div>
@@ -6016,9 +6016,9 @@ function handleScrapboardItemChange(key){
   const selection=document.getElementById('b_karat');
   if(selection)selection.value=key;
   const item=scrapboardItem(key),active=activeRate('Scrapboard',key,selectedBuyingRateSheet()),rateInput=document.getElementById('b_rate'),unit=document.getElementById('scrap_unit');
-  buyingDraftForm.b_quantity_unit=item.unit==='kg'?(buyingDraftForm.b_quantity_unit==='kg'?'kg':'g'):'pc';
+  buyingDraftForm.b_quantity_unit=item.unit==='kg'?(buyingDraftForm.b_quantity_unit==='kg'?'kg':'g'):item.unit;
   if(rateInput) rateInput.value=String(roundPeso(active?.rate||0));
-  if(unit) unit.textContent=item.unit==='kg'?(buyingDraftForm.b_quantity_unit==='kg'?'kg':'g'):'pc';
+  if(unit) unit.textContent=item.unit==='kg'?(buyingDraftForm.b_quantity_unit==='kg'?'kg':'g'):item.unit;
   recalcBuying();scheduleBuyingDraftSave();render();
 }
 function setScrapboardQuantityUnit(next){
@@ -6030,7 +6030,7 @@ function setScrapboardQuantityUnit(next){
   render(); recalcBuying(); scheduleBuyingDraftSave();
 }
 function recalcBuying(){
-  const key=selectedBuyingGrade(),item=scrapboardItem(key),quantity=parseFloat(val('b_gross'))||0,quantityInputUnit=item.unit==='kg'&&buyingDraftForm.b_quantity_unit==='kg'?'kg':item.unit==='kg'?'g':'pc',rateObj=activeRate('Scrapboard',key,selectedBuyingRateSheet()),systemRate=roundPeso(rateObj?.rate||0);
+  const key=selectedBuyingGrade(),item=scrapboardItem(key),quantity=parseFloat(val('b_gross'))||0,quantityInputUnit=item.unit==='kg'&&buyingDraftForm.b_quantity_unit==='kg'?'kg':item.unit==='kg'||item.unit==='g'?'g':'pc',rateObj=activeRate('Scrapboard',key,selectedBuyingRateSheet()),systemRate=roundPeso(rateObj?.rate||0);
   const rateInput=document.getElementById('b_rate');
   if(!canOverrideBuyingRate()&&rateInput) rateInput.value=String(systemRate);
   const entered=Number(rateInput?.value),rate=Number.isFinite(entered)?roundPeso(entered):0,rateOverridden=canOverrideBuyingRate()&&rate!==systemRate;
@@ -6050,7 +6050,7 @@ function purchaseItemFromForm(){
   if(definition.unit==='pc'&&!Number.isInteger(quantity)){toast('Piece quantity must be a whole number');return null;}
   const rateSheet=selectedBuyingRateSheet(),rateObj=activeRate('Scrapboard',key,rateSheet),systemRate=roundPeso(rateObj?.rate||0),rate=canOverrideBuyingRate()?roundPeso(Number(val('b_rate'))):systemRate;
   if(!Number.isFinite(rate)||rate<=0){toast('Enter a valid buying rate');return null;}
-  const quantityInputUnit=definition.unit==='kg'&&buyingDraftForm.b_quantity_unit==='kg'?'kg':definition.unit==='kg'?'g':'pc',quantityConversion=scrapboardQuantityConversion(definition.unit,quantity,rate,quantityInputUnit),suggested=quantityConversion.suggestedAmount,payoutInput=val('b_payout'),payout=payoutInput?roundPeso(Number(payoutInput)):suggested;
+  const quantityInputUnit=definition.unit==='kg'&&buyingDraftForm.b_quantity_unit==='kg'?'kg':definition.unit==='kg'||definition.unit==='g'?'g':'pc',quantityConversion=scrapboardQuantityConversion(definition.unit,quantity,rate,quantityInputUnit),suggested=quantityConversion.suggestedAmount,payoutInput=val('b_payout'),payout=payoutInput?roundPeso(Number(payoutInput)):suggested;
   if(!Number.isFinite(payout)||payout<0){toast('Enter a valid final payout');return null;}
   const inventoryWeight=roundWeight(quantityConversion.inventoryWeight);
   return {id:uid('line'),metal:'Scrapboard',itemType:'Scrapboard',karat:key,scrapboardCategoryKey:scrapboardItemCategoryKey(key),scrapboardRateSheet:rateSheet,unit:definition.unit,purchaseQuantity:quantityConversion.purchaseQuantity,grossWeight:inventoryWeight,deductions:0,netWeight:inventoryWeight,currentWeight:inventoryWeight,rate,systemRate,rateOverridden:rate!==systemRate,payoutOverridden:payout!==suggested,suggestedAmount:suggested,payout,remarks:val('b_remarks').trim(),overrideReason:''};
