@@ -1565,7 +1565,7 @@ test('Select all and checkbox changes keep multiple visible pools and individual
   assert.deepEqual(Array.from(unchecked.items), ['single']);
 });
 
-test('checked inventory pools can be reviewed and merged into one available pool', async () => {
+test('checked inventory pools stay separate and no merge action is exposed', async () => {
   const api = await loadInventoryApi();
   const state = stateFixture();
   state.stock = [
@@ -1579,17 +1579,9 @@ test('checked inventory pools can be reviewed and merged into one available pool
   api.setState(state);
 
   const inventoryHtml = api.renderInventory();
-  assert.match(inventoryHtml, /id="inventory_merge_pools"[^>]*disabled[^>]*>Merge selected groups</);
-
-  const modalHtml = api.openPoolMerge(['POOL-0001', 'POOL-0002']);
-  assert.match(modalHtml, /Merge 2 selected pools/);
-  assert.match(modalHtml, /5 g/);
-  assert.match(modalHtml, /PHP 28,000/);
-  assert.match(modalHtml, /Confirm merge/);
-  assert.match(modalHtml, /POOL-0001 will remain as the pool ID/);
-
-  const reverseSelection = api.mergePools(['POOL-0002', 'POOL-0001'], 'Reverse selection pool');
-  assert.equal(reverseSelection.result.id, 'POOL-0002', 'the first checked pool ID must survive');
+  assert.doesNotMatch(inventoryHtml, /inventory_merge_pools|Merge selected groups/);
+  assert.match(inventoryHtml, /aria-label="Select pooled inventory"/);
+  assert.equal(state.inventoryPools.length, 2);
 });
 
 test('merging pools preserves stock history and remaps liquidation pool references', async () => {
