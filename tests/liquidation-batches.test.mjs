@@ -1295,6 +1295,29 @@ test('weight formatting omits unnecessary trailing zeroes', async () => {
   ]), '2 pc · 2 kg');
 });
 
+test('Sales & Releases displays pc, kg, and g according to the classification unit', async () => {
+  const api = await loadInventoryApi();
+  const state = stateFixture();
+  state.stock = [
+    { id: 'unit-pc', date: '2026-09-17', metal: 'Scrapboard', karat: '6580_7731E_A1', itemType: 'Scrap', status: 'For Liquidation', liquidationBatchId: 'LB-UNITS', currentWeight: 2, netWeight: 2, cost: 260 },
+    { id: 'unit-kg', date: '2026-09-17', metal: 'Scrapboard', karat: 'A5', itemType: 'Scrap', status: 'For Liquidation', liquidationBatchId: 'LB-UNITS', currentWeight: 1500, netWeight: 1500, cost: 2100 },
+    { id: 'unit-g', date: '2026-09-17', metal: 'Scrapboard', karat: 'NC64', itemType: 'Scrap', status: 'For Liquidation', liquidationBatchId: 'LB-UNITS', currentWeight: 3, netWeight: 3, cost: 2 }
+  ];
+  state.pricing.scrapboardItemSettings = { NC64: { unit: 'g' } };
+  state.liquidationBatches = [{ id: 'LB-UNITS', name: 'Unit batch', buyer: 'Buyer', metal: 'Scrapboard', lines: [
+    { itemId: 'unit-pc', weight: 2, cost: 260 },
+    { itemId: 'unit-kg', weight: 1500, cost: 2100 },
+    { itemId: 'unit-g', weight: 3, cost: 2 }
+  ] }];
+  api.setState(state);
+
+  const html = api.renderLiquidation();
+  assert.match(html, /2 pc/);
+  assert.match(html, /1\.5 kg/);
+  assert.match(html, /3 g/);
+  assert.doesNotMatch(html, /Total weight|<th[^>]*>Weight<\/th>/);
+});
+
 test('inventory displays a pool as one available row with combined weight and cost', async () => {
   const api = await loadInventoryApi();
   const state = stateFixture();
@@ -1839,11 +1862,11 @@ test('same-purity pool counts as one liquidation item and preserves source alloc
   assert.equal(JSON.stringify(batch), JSON.stringify(before));
   assert.doesNotMatch(api.renderLiquidation(), /Totals per karat \/ purity/);
   assert.match(api.renderLiquidation(), /openLiquidationItemBreakdown/);
-  assert.match(api.liquidationBatchWeightOptions(batch), /24K · 8 g/);
+  assert.match(api.liquidationBatchWeightOptions(batch), /24K · 0.008 kg/);
   const breakdown = api.openItemBreakdown(batch.id);
   assert.match(breakdown, /Karat \/ purity/);
   assert.doesNotMatch(breakdown, /Source record|Purchase date|custom-a|custom-b/);
-  assert.match(breakdown, /8 g/);
+  assert.match(breakdown, /0.008 kg/);
   const html = api.openPoolEdit('POOL-CUSTOM');
   assert.match(html, /<h3>Pool item<\/h3>/);
   assert.match(html, /<span>Records<\/span><strong>1<\/strong>/);
@@ -1887,12 +1910,12 @@ test('weight dropdown separates karats and quantity breakdown filters to the sel
   api.setState(state);
   const { result } = api.stagePool('POOL-CUSTOM', 10, { name: 'Mixed karat pool', buyer: 'Buyer', notes: '' });
   const options = api.liquidationBatchWeightOptions(result.batch);
-  assert.match(options, /24K · 6 g/);
-  assert.match(options, /22K · 4 g/);
+  assert.match(options, /24K · 0.006 kg/);
+  assert.match(options, /22K · 0.004 kg/);
   const breakdown = api.openItemBreakdown(result.batch.id, 'Gold', '22K');
   assert.match(breakdown, /22K/);
   assert.doesNotMatch(breakdown, /24K|custom-a|custom-b/);
-  assert.match(breakdown, /4 g/);
+  assert.match(breakdown, /0.004 kg/);
 });
 
 test('liquidation grouping keeps separate pools, purities, and individual inventory distinct', async () => {
@@ -1914,7 +1937,7 @@ test('liquidation grouping keeps separate pools, purities, and individual invent
   const modal = api.openItemBreakdown(record.id);
   assert.equal((modal.match(/<tr><td><strong>/g) || []).length, 4);
   assert.equal((modal.match(/Gold 24K<\/strong>/g) || []).length, 3);
-  assert.match(modal, /5 g/);
+  assert.match(modal, /0.005 kg/);
   assert.doesNotMatch(modal, /Source record|custom-a|custom-b|Pooled item|Individual item|POOL-A|POOL-B/);
   const filtered = api.openItemBreakdown(record.id, 'Gold', '24K');
   assert.equal((filtered.match(/<tr><td><strong>/g) || []).length, 3);

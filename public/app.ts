@@ -7,6 +7,7 @@ let currentTab = 'dashboard';
 let currentUser = null;
 const CENTRAL_CASHFLOW_URL = 'https://centralhub.zpmetals.co/api/cashflow';
 let userAccounts = [];
+const STAFF_PERMISSION_DEFAULTS=['overview.view','scrapboard.buy','scrapboard.stock','scrapboard.rates','scrapboard.liquidate','scrapboard.customers'];
 let currentCashflow = null;
 let cashflowSyncBusy = false;
 let cashflowHistorySnapshot = null;
@@ -273,6 +274,7 @@ async function loadDB(){
 }
 
 function isAdmin(){ return currentUser?.role==='admin'; }
+function hasPermission(permission){ return isAdmin()||currentUser?.permissions?.includes(permission); }
 function normalizedScrapboardTheme(value){ return value==='dark'?'dark':'light'; }
 function scrapboardStoredTheme(){
   try{
@@ -1090,7 +1092,8 @@ function inventoryQuantityUnit(item){
 function inventoryQuantityText(value,unit='g'){
   const normalizedUnit=['pc','kg','g'].includes(unit)?unit:'g';
   const quantity=normalizedUnit==='kg'?Number(value||0)/1000:Number(value||0);
-  return `${compactQuantityNumber(quantity,2)} ${normalizedUnit}`;
+  const precision=normalizedUnit==='kg'?3:2;
+  return `${compactQuantityNumber(quantity,precision)} ${normalizedUnit}`;
 }
 function inventoryQuantityTotalsText(entries,fallback='0 kg'){
   const totals=new Map();
@@ -4709,6 +4712,28 @@ function liquidationDisplayLines(record,stockById=new Map(db.stock.map(item=>[it
   }
   return rows;
 }
+function liquidationLineUnit(line,stockById=new Map(db.stock.map(item=>[item.id,item])),fallbackMetal=''){
+  const item=line.displayItem||stockById.get(line.itemId)||{};
+  return inventoryQuantityUnit({...item,metal:item.metal||fallbackMetal,karat:item.karat||line.assay||''});
+}
+function liquidationQuantityText(value,itemOrUnit){
+  const unit=typeof itemOrUnit==='string'?itemOrUnit:inventoryQuantityUnit(itemOrUnit||{});
+  return inventoryQuantityText(value,unit);
+}
+function liquidationQuantitiesText(lines,stockById=new Map(db.stock.map(item=>[item.id,item])),fallbackMetal=''){
+  const totals=new Map();
+  lines.forEach(line=>{
+    const unit=liquidationLineUnit(line,stockById,fallbackMetal);
+    totals.set(unit,(totals.get(unit)||0)+Number(line.weight||0));
+  });
+  return ['pc','kg','g'].filter(unit=>totals.has(unit)).map(unit=>liquidationQuantityText(totals.get(unit),unit)).join(' · ')||'0 g';
+}
+function liquidationMetalQuantitiesText(lines,metal,stockById=new Map(db.stock.map(item=>[item.id,item]))){
+  return liquidationQuantitiesText(lines.filter(line=>{
+    const item=line.displayItem||stockById.get(line.itemId)||{};
+    return (item.metal||'')===metal;
+  }),stockById,metal);
+}
 function sortLiquidationDisplayLines(lines,stockById=new Map()){
   return lines.slice().sort((a,b)=>{
     const aItem=a.displayItem||stockById.get(a.itemId)||{},bItem=b.displayItem||stockById.get(b.itemId)||{};
@@ -4728,7 +4753,8 @@ function liquidationBatchKaratTotals(batch,stockById=new Map(db.stock.map(item=>
     const item=line.displayItem||stockById.get(line.itemId)||{};
     const metal=item.metal||batch.metal||'Unknown';
     const gradeKey=line.assay||item.karat||'Unknown',grade=gradeLabel(metal,gradeKey);
-    const key=`${metal}|${grade}`,entry=totals.get(key)||{metal,grade,key:gradeKey,items:0,weight:0,cost:0};
+    const key=`${metal}|${grade}`,unit=liquidationLineUnit(line,stockById,metal),entry=totals.get(key)||{metal,grade,key:gradeKey,unit,items:0,weight:0,cost:0};
+    if(entry.unit!==unit) entry.unit='g';
     entry.items+=1; entry.weight+=Number(line.weight||0); entry.cost+=Number(line.cost||0); totals.set(key,entry);
   });
   return Array.from(totals.values()).sort(compareLiquidationGrades);
@@ -4739,13 +4765,15 @@ function liquidationBatchDisplayName(batch){
 function liquidationBatchWeightOptions(batch,stockById=new Map(db.stock.map(item=>[item.id,item]))){
   const totals=new Map();
   const grades=liquidationBatchKaratTotals(batch,stockById);
-  for(const line of batch.lines||[]){
-    const item=stockById.get(line.itemId);
-    const metal=item?.metal||batch.metal||'Unknown';
-    totals.set(metal,(totals.get(metal)||0)+Number(line.weight||0));
+  const lines=liquidationDisplayLines(batch,stockById);
+  for(const line of lines){
+    const item=line.displayItem||stockById.get(line.itemId)||{};
+    const metal=item.metal||batch.metal||'Unknown';
+    if(!totals.has(metal))totals.set(metal,[]);
+    totals.get(metal).push(line);
   }
-  return ['Gold','Silver','Platinum',...Array.from(totals.keys()).filter(metal=>!['Gold','Silver','Platinum'].includes(metal))]
-    .filter(metal=>totals.has(metal)).map(metal=>`<div class="liquidation-weight-metal"><strong>${esc(metal)} total · ${fmtWeight(totals.get(metal))}</strong><ul>${grades.filter(entry=>entry.metal===metal).map(entry=>`<li>${esc(entry.grade)} · ${fmtWeight(entry.weight)}</li>`).join('')}</ul></div>`).join('');
+    return ['Gold','Silver','Platinum',...Array.from(totals.keys()).filter(metal=>!['Gold','Silver','Platinum'].includes(metal))]
+    .filter(metal=>totals.has(metal)).map(metal=>`<div class="liquidation-weight-metal"><strong>${esc(metal)} total · ${liquidationMetalQuantitiesText(totals.get(metal),metal,stockById)}</strong><ul>${grades.filter(entry=>entry.metal===metal).map(entry=>`<li>${esc(entry.grade)} · ${liquidationQuantityText(entry.weight,entry.unit)}</li>`).join('')}</ul></div>`).join('');
 }
 function closeLiquidationItemBreakdown(){document.getElementById('liquidation_item_breakdown')?.remove();}
 function openLiquidationItemBreakdown(batchId,metal='',grade=''){
@@ -4757,11 +4785,11 @@ function openLiquidationItemBreakdown(batchId,metal='',grade=''){
   const weight=rows.reduce((sum,line)=>sum+Number(line.weight||0),0),cost=rows.reduce((sum,line)=>sum+Number(line.cost||0),0);
   closeLiquidationItemBreakdown();
   const modal=document.createElement('div');modal.id='liquidation_item_breakdown';modal.className='modal-backdrop';
-  modal.innerHTML=`<div class="inventory-move-modal" role="dialog" aria-modal="true" aria-labelledby="liquidation_item_breakdown_title"><div class="summary-modal-head"><div><div class="eyebrow">${esc(batch.id)} · ${esc(batch.buyer)}</div><h2 id="liquidation_item_breakdown_title">${metal?esc(metal)+' '+esc(gradeLabel(metal,grade))+' · ':''}Item weight breakdown</h2></div><button class="modal-close" onclick="closeLiquidationItemBreakdown()" aria-label="Close">×</button></div><div class="move-confirmation-summary"><div><span>Items</span><strong>${rows.length}</strong></div><div><span>Total weight</span><strong>${fmtWeight(weight)}</strong></div><div><span>Inventory cost</span><strong>${fmtMoney(cost)}</strong></div></div>
-  <div class="table-wrap liquidation-item-summary"><table><thead><tr><th>Karat / purity</th><th class="num-head">Weight</th><th class="num-head">Cost</th></tr></thead><tbody>${rows.map(line=>{
+  modal.innerHTML=`<div class="inventory-move-modal" role="dialog" aria-modal="true" aria-labelledby="liquidation_item_breakdown_title"><div class="summary-modal-head"><div><div class="eyebrow">${esc(batch.id)} · ${esc(batch.buyer)}</div><h2 id="liquidation_item_breakdown_title">${metal?esc(metal)+' '+esc(gradeLabel(metal,grade))+' · ':''}Item quantity breakdown</h2></div><button class="modal-close" onclick="closeLiquidationItemBreakdown()" aria-label="Close">×</button></div><div class="move-confirmation-summary"><div><span>Items</span><strong>${rows.length}</strong></div><div><span>Total quantity</span><strong>${liquidationQuantitiesText(rows,new Map(db.stock.map(item=>[item.id,item])),batch.metal)}</strong></div><div><span>Inventory cost</span><strong>${fmtMoney(cost)}</strong></div></div>
+  <div class="table-wrap liquidation-item-summary"><table><thead><tr><th>Karat / purity</th><th class="num-head">Quantity</th><th class="num-head">Cost</th></tr></thead><tbody>${rows.map(line=>{
     const item=line.displayItem||db.stock.find(stock=>stock.id===line.itemId)||{},itemMetal=item.metal||batch.metal;
-    return `<tr><td><strong>${esc(itemMetal)} ${esc(gradeLabel(itemMetal,line.assay||item.karat||''))}</strong></td><td class="num">${fmtWeight(line.weight)}</td><td class="num">${fmtMoney(line.cost)}</td></tr>`;
-  }).join('')}</tbody></table></div><div class="item-weight-total"><strong>Item total</strong><span>${fmtWeight(weight)}</span><span>${fmtMoney(cost)}</span></div><div class="form-actions"><button class="btn secondary" onclick="closeLiquidationItemBreakdown()">Close</button></div></div>`;
+    return `<tr><td><strong>${esc(itemMetal)} ${esc(gradeLabel(itemMetal,line.assay||item.karat||''))}</strong></td><td class="num">${liquidationQuantityText(line.weight,liquidationLineUnit(line,new Map(db.stock.map(stock=>[stock.id,stock])),itemMetal))}</td><td class="num">${fmtMoney(line.cost)}</td></tr>`;
+  }).join('')}</tbody></table></div><div class="item-weight-total"><strong>Item total</strong><span>${liquidationQuantitiesText(rows,new Map(db.stock.map(item=>[item.id,item])),batch.metal)}</span><span>${fmtMoney(cost)}</span></div><div class="form-actions"><button class="btn secondary" onclick="closeLiquidationItemBreakdown()">Close</button></div></div>`;
   modal.addEventListener('click',event=>{if(event.target===modal)closeLiquidationItemBreakdown();});document.body.appendChild(modal);modal.querySelector('.modal-close')?.focus();
 }
 const liquidationPaymentBusy=new Set();
@@ -4780,29 +4808,30 @@ async function markLiquidationPaid(id){
 function renderPendingLiquidationPayments(){
   const pending=db.liquidations.filter(record=>['Pending','Partially Paid'].includes(record.paymentStatus)).slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
   if(!pending.length) return '';
-  return `<section class="block"><h2 class="block-title">Awaiting payment</h2><p class="form-note">These sales are recorded. They stay here until payment is marked Paid.</p>${pending.map(record=>`<section class="liquidation-pending-payment"><div class="batch-head"><div><h3>${esc(liquidationDisplayId(record.id))} · ${esc(record.batchName||record.metal)}</h3><p>${esc(record.buyer)} · ${fmtDate(record.date)} · <strong>${esc(record.paymentStatus)}</strong></p></div><div class="form-actions"><button class="btn secondary small" onclick="openLiquidationDetails('${esc(record.id)}')">Details</button>${isAdmin()?`<button class="btn secondary small" onclick="openLiquidationEdit('${esc(record.id)}')">Edit payment</button><button class="btn small" onclick="markLiquidationPaid('${esc(record.id)}')" ${liquidationPaymentBusy.has(record.id)?'disabled':''}>Mark as Paid</button>`:''}</div></div><div class="move-confirmation-summary"><div><span>Items</span><strong>${liquidationItemCount(record)}</strong></div><div><span>Weight</span><strong>${fmtWeight(record.releasedWeight)}</strong></div><div><span>Total sold</span><strong>${fmtMoney(record.proceeds)}</strong></div><div><span>Inventory cost</span><strong>${fmtMoney(record.cost)}</strong></div></div></section>`).join('')}</section>`;
+  const stockById=new Map(db.stock.map(item=>[item.id,item]));
+  return `<section class="block"><h2 class="block-title">Awaiting payment</h2><p class="form-note">These sales are recorded. They stay here until payment is marked Paid.</p>${pending.map(record=>`<section class="liquidation-pending-payment"><div class="batch-head"><div><h3>${esc(liquidationDisplayId(record.id))} · ${esc(record.batchName||record.metal)}</h3><p>${esc(record.buyer)} · ${fmtDate(record.date)} · <strong>${esc(record.paymentStatus)}</strong></p></div><div class="form-actions"><button class="btn secondary small" onclick="openLiquidationDetails('${esc(record.id)}')">Details</button>${isAdmin()?`<button class="btn secondary small" onclick="openLiquidationEdit('${esc(record.id)}')">Edit payment</button><button class="btn small" onclick="markLiquidationPaid('${esc(record.id)}')" ${liquidationPaymentBusy.has(record.id)?'disabled':''}>Mark as Paid</button>`:''}</div></div><div class="move-confirmation-summary"><div><span>Items</span><strong>${liquidationItemCount(record)}</strong></div><div><span>Total quantity</span><strong>${record.lines?.length?liquidationQuantitiesText(record.lines,stockById,record.metal):liquidationQuantityText(record.releasedWeight,{metal:record.metal})}</strong></div><div><span>Total sold</span><strong>${fmtMoney(record.proceeds)}</strong></div><div><span>Inventory cost</span><strong>${fmtMoney(record.cost)}</strong></div></div></section>`).join('')}</section>`;
 }
 function renderLiquidation(){
   const stockById=new Map(db.stock.map(item=>[item.id,item]));
   const batches=db.liquidationBatches.slice().sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
   const allLines=batches.flatMap(batch=>liquidationDisplayLines(batch,stockById));
-  const totalWeight=allLines.reduce((sum,line)=>sum+Number(line.weight||0),0),totalCost=allLines.reduce((sum,line)=>sum+Number(line.cost||0),0);
+  const totalWeight=allLines.reduce((sum,line)=>sum+Number(line.weight||0),0),totalCost=allLines.reduce((sum,line)=>sum+Number(line.cost||0),0),totalQuantity=liquidationQuantitiesText(allLines,stockById);
   return `<section class="block liquidation-overview">
     <div class="batch-head"><div><p class="eyebrow">Off-hand stock committed to buyers</p><h2 class="block-title">Open liquidation batches</h2><p class="form-note">These items are excluded from Current Inventory until the batch is sold or returned.</p></div><div class="form-actions"><button class="btn secondary" onclick="openLiquidationBatchMerge()" ${liquidationBatchMergeSelection.size>=2?'':'disabled'}>Merge selected</button><button class="btn" onclick="goTab('inventory')">Create batch from Inventory</button></div></div>
-    <div class="liquidation-compact-overview"><span><small>Open batches</small><strong>${batches.length}</strong></span><span><small>Items in transit</small><strong>${allLines.length}</strong></span><span><small>Total weight</small><strong>${fmtWeight(totalWeight)}</strong></span><span><small>Total carrying cost</small><strong>${fmtMoney(totalCost)}</strong></span></div>
+    <div class="liquidation-compact-overview"><span><small>Open batches</small><strong>${batches.length}</strong></span><span><small>Items in transit</small><strong>${allLines.length}</strong></span><span><small>Total quantity</small><strong>${totalQuantity}</strong></span><span><small>Total carrying cost</small><strong>${fmtMoney(totalCost)}</strong></span></div>
   </section>
   ${batches.map(batch=>{
-    const lines=sortLiquidationDisplayLines(liquidationDisplayLines(batch,stockById),stockById),cost=lines.reduce((sum,line)=>sum+Number(line.cost||0),0),weight=lines.reduce((sum,line)=>sum+Number(line.weight||0),0);
+    const lines=sortLiquidationDisplayLines(liquidationDisplayLines(batch,stockById),stockById),cost=lines.reduce((sum,line)=>sum+Number(line.cost||0),0),weight=lines.reduce((sum,line)=>sum+Number(line.weight||0),0),quantity=liquidationQuantitiesText(lines,stockById,batch.metal);
     const minimized=!expandedLiquidationBatches.has(batch.id),batchGradeBadges=liquidationBatchGradeBadges(batch,stockById),karatTotals=liquidationBatchKaratTotals(batch,stockById),displayName=liquidationBatchDisplayName(batch);
     return `<section class="block liquidation-batch-card ${minimized?'is-minimized':''}">
       <div class="batch-head liquidation-batch-head"><div><div class="liquidation-batch-identity"><label class="liquidation-batch-select"><input type="checkbox" onchange="toggleLiquidationBatchMergeSelection('${esc(batch.id)}',this.checked)" ${liquidationBatchMergeSelection.has(batch.id)?'checked':''}> <span>Select batch</span></label><p class="eyebrow">${esc(batch.id)} · ${esc(batch.metal)}</p>${batchGradeBadges}</div>${displayName?`<h2 class="block-title">${esc(displayName)}</h2>`:''}<p class="liquidation-batch-buyer"><span>Assigned buyer</span><strong>${esc(batch.buyer||'—')}</strong>${batch.createdAt?`<small>· Created ${new Date(batch.createdAt).toLocaleString('en-PH',{dateStyle:'medium',timeStyle:'short'})}</small>`:''}</p>${batch.notes?`<p class="liquidation-batch-comment"><strong>Comment:</strong> ${esc(batch.notes)}</p>`:''}</div><div class="form-actions"><button class="btn secondary small" onclick="toggleLiquidationBatchMinimized('${batch.id}')" aria-expanded="${minimized?'false':'true'}">${minimized?'Expand':'Minimize'}</button><button class="btn secondary small" onclick="openLiquidationBatchEdit('${batch.id}')">Edit batch</button><button class="btn secondary small" onclick="returnLiquidationBatch('${batch.id}')">Return to Inventory</button><button class="btn small" onclick="openCompleteLiquidationBatch('${batch.id}')">Record sale</button></div></div>
-      <div class="liquidation-batch-compact-summary"><span><small>Items</small><strong><button type="button" class="link-button" onclick="openLiquidationItemBreakdown('${esc(batch.id)}')" aria-label="Verify weights of ${lines.length} items in ${esc(batch.id)}">${lines.length}</button></strong></span><div class="liquidation-weight-cell"><small>Total weight</small><details class="liquidation-weight-breakdown"><summary aria-label="View weight by metal and karat for ${esc(batch.id)}">${fmtWeight(weight)}</summary><div class="liquidation-metal-weights">${liquidationBatchWeightOptions(batch,stockById)}</div></details></div><span><small>Total inventory cost</small><strong>${fmtMoney(cost)}</strong></span></div>
-      ${lines.length===1&&lines[0].displayPoolId?'':`<div class="liquidation-batch-karat-totals"><h3>Totals per karat / purity</h3><div class="table-wrap"><table><thead><tr><th>Metal</th><th>Karat / purity</th><th class="num-head">Items</th><th class="num-head">Total weight</th><th class="num-head">Total cost</th></tr></thead><tbody>${karatTotals.map(entry=>`<tr><td><span class="metal-tag ${String(entry.metal).toLowerCase()}">${esc(entry.metal)}</span></td><td><strong>${esc(entry.grade)}</strong></td><td class="num"><button type="button" class="link-button" onclick="openLiquidationItemBreakdown('${esc(batch.id)}','${esc(entry.metal)}','${esc(entry.key)}')" aria-label="Verify ${entry.items} ${esc(entry.metal)} ${esc(entry.grade)} items">${entry.items}</button></td><td class="num"><strong>${fmtWeight(entry.weight)}</strong></td><td class="num"><strong>${fmtMoney(entry.cost)}</strong></td></tr>`).join('')}</tbody></table></div></div>`}
+      <div class="liquidation-batch-compact-summary"><span><small>Items</small><strong><button type="button" class="link-button" onclick="openLiquidationItemBreakdown('${esc(batch.id)}')" aria-label="Verify quantities of ${lines.length} items in ${esc(batch.id)}">${lines.length}</button></strong></span><div class="liquidation-weight-cell"><small>Total quantity</small><details class="liquidation-weight-breakdown"><summary aria-label="View quantity by metal and karat for ${esc(batch.id)}">${quantity}</summary><div class="liquidation-metal-weights">${liquidationBatchWeightOptions(batch,stockById)}</div></details></div><span><small>Total inventory cost</small><strong>${fmtMoney(cost)}</strong></span></div>
+      ${lines.length===1&&lines[0].displayPoolId?'':`<div class="liquidation-batch-karat-totals"><h3>Totals per karat / purity</h3><div class="table-wrap"><table><thead><tr><th>Metal</th><th>Karat / purity</th><th class="num-head">Items</th><th class="num-head">Quantity</th><th class="num-head">Total cost</th></tr></thead><tbody>${karatTotals.map(entry=>`<tr><td><span class="metal-tag ${String(entry.metal).toLowerCase()}">${esc(entry.metal)}</span></td><td><strong>${esc(entry.grade)}</strong></td><td class="num"><button type="button" class="link-button" onclick="openLiquidationItemBreakdown('${esc(batch.id)}','${esc(entry.metal)}','${esc(entry.key)}')" aria-label="Verify ${entry.items} ${esc(entry.metal)} ${esc(entry.grade)} items">${entry.items}</button></td><td class="num"><strong>${liquidationQuantityText(entry.weight,entry.unit)}</strong></td><td class="num"><strong>${fmtMoney(entry.cost)}</strong></td></tr>`).join('')}</tbody></table></div></div>`}
       ${minimized?'':`
-      <div class="table-wrap liquidation-batch-items"><table><thead><tr><th>Item</th><th>Original seller</th><th>Purchase date</th><th>Status</th><th class="num-head">Weight</th><th class="num-head">Carrying cost</th></tr></thead><tbody>${lines.map(line=>{
+      <div class="table-wrap liquidation-batch-items"><table><thead><tr><th>Item</th><th>Original seller</th><th>Purchase date</th><th>Status</th><th class="num-head">Quantity</th><th class="num-head">Carrying cost</th></tr></thead><tbody>${lines.map(line=>{
         const item=line.displayItem||db.stock.find(stock=>stock.id===line.itemId)||{};
-        return `<tr><td><strong>${esc(item.metal||batch.metal)} ${esc(gradeLabel(item.metal||batch.metal,item.karat||''))}</strong><br><span class="form-note">${esc(item.itemType||'Inventory item')} · ${esc(line.displayPoolId||line.itemId)}</span></td><td>${esc(item.customerName||'—')}</td><td>${fmtDate(item.date)}</td><td>${statusPill('For Liquidation')}</td><td class="num">${fmtWeight(line.weight)}</td><td class="num">${fmtMoney(line.cost)}</td></tr>`;
-      }).join('')}</tbody><tfoot><tr><th colspan="4">Batch subtotal · ${lines.length} item${lines.length===1?'':'s'}</th><th class="num">${fmtWeight(weight)}</th><th class="num">${fmtMoney(cost)}</th></tr></tfoot></table></div>
+        return `<tr><td><strong>${esc(item.metal||batch.metal)} ${esc(gradeLabel(item.metal||batch.metal,item.karat||''))}</strong><br><span class="form-note">${esc(item.itemType||'Inventory item')} · ${esc(line.displayPoolId||line.itemId)}</span></td><td>${esc(item.customerName||'—')}</td><td>${fmtDate(item.date)}</td><td>${statusPill('For Liquidation')}</td><td class="num">${liquidationQuantityText(line.weight,liquidationLineUnit(line,stockById,batch.metal))}</td><td class="num">${fmtMoney(line.cost)}</td></tr>`;
+      }).join('')}</tbody><tfoot><tr><th colspan="4">Batch subtotal · ${lines.length} item${lines.length===1?'':'s'}</th><th class="num">${quantity}</th><th class="num">${fmtMoney(cost)}</th></tr></tfoot></table></div>
       `}
     </section>`;
   }).join('')||`<section class="block"><div class="empty-note">No items are currently marked For Liquidation.<div class="form-actions" style="justify-content:center;"><button class="btn" onclick="goTab('inventory')">Open Current Inventory</button></div></div></section>`}${renderPendingLiquidationPayments()}`;
@@ -4982,9 +5011,9 @@ function updateCompleteLiquidationProfit(cost){
 }
 function openCompleteLiquidationBatch(id){
   const batch=db.liquidationBatches.find(record=>record.id===id); if(!batch||!adminEditGuard()) return;
-  const weight=(batch.lines||[]).reduce((sum,line)=>sum+Number(line.weight||0),0),cost=(batch.lines||[]).reduce((sum,line)=>sum+Number(line.cost||0),0);
+  const stockById=new Map(db.stock.map(item=>[item.id,item])),weight=(batch.lines||[]).reduce((sum,line)=>sum+Number(line.weight||0),0),cost=(batch.lines||[]).reduce((sum,line)=>sum+Number(line.cost||0),0),quantity=liquidationQuantitiesText(batch.lines||[],stockById,batch.metal);
   const modal=document.createElement('div'); modal.id='complete_liquidation_batch_modal'; modal.className='modal-backdrop';
-  modal.innerHTML=`<div class="summary-modal" role="dialog" aria-modal="true" aria-labelledby="complete_liquidation_batch_title"><div class="summary-modal-head"><div><div class="eyebrow">${esc(batch.id)} · ${esc(batch.buyer)}</div><h2 id="complete_liquidation_batch_title">Record ${esc(batch.name)} sale</h2></div><button class="modal-close" onclick="closeCompleteLiquidationBatch()" aria-label="Close">×</button></div><div class="move-confirmation-summary" style="margin-top:16px;"><div><span>Items</span><strong>${liquidationItemCount(batch)}</strong></div><div><span>Total weight</span><strong>${fmtWeight(weight)}</strong></div><div><span>Carrying cost</span><strong>${fmtMoney(cost)}</strong></div><div><span>Assigned buyer</span><strong>${esc(batch.buyer)}</strong></div></div><div class="form-grid"><div class="field"><label>Sale date</label><input id="complete_batch_date" type="date" value="${todayStr()}"></div><div class="field"><label>Payment status</label><select id="complete_batch_payment"><option>Pending</option><option>Partially Paid</option><option>Paid</option></select></div><div class="field"><label>Total sold (PHP)</label><input id="complete_batch_total" inputmode="decimal" value="" oninput="formatMoneyEntry(this);updateCompleteLiquidationProfit(${cost})"></div><div class="field"><label>Final notes</label><input id="complete_batch_notes" value="${esc(batch.notes||'')}"></div></div><div class="move-confirmation-summary"><div><span>Total cost</span><strong>${fmtMoney(cost)}</strong></div><div><span>Profit or loss</span><strong id="complete_batch_profit">Enter total sold</strong></div><div><span>Profit margin</span><strong id="complete_batch_profit_margin">—</strong></div></div><div class="form-actions"><button class="btn secondary" onclick="closeCompleteLiquidationBatch()">Cancel</button><button class="btn" onclick="submitLiquidationBatch('${batch.id}')">Record liquidation</button></div></div>`;
+  modal.innerHTML=`<div class="summary-modal" role="dialog" aria-modal="true" aria-labelledby="complete_liquidation_batch_title"><div class="summary-modal-head"><div><div class="eyebrow">${esc(batch.id)} · ${esc(batch.buyer)}</div><h2 id="complete_liquidation_batch_title">Record ${esc(batch.name)} sale</h2></div><button class="modal-close" onclick="closeCompleteLiquidationBatch()" aria-label="Close">×</button></div><div class="move-confirmation-summary" style="margin-top:16px;"><div><span>Items</span><strong>${liquidationItemCount(batch)}</strong></div><div><span>Total quantity</span><strong>${quantity}</strong></div><div><span>Carrying cost</span><strong>${fmtMoney(cost)}</strong></div><div><span>Assigned buyer</span><strong>${esc(batch.buyer)}</strong></div></div><div class="form-grid"><div class="field"><label>Sale date</label><input id="complete_batch_date" type="date" value="${todayStr()}"></div><div class="field"><label>Payment status</label><select id="complete_batch_payment"><option>Pending</option><option>Partially Paid</option><option>Paid</option></select></div><div class="field"><label>Total sold (PHP)</label><input id="complete_batch_total" inputmode="decimal" value="" oninput="formatMoneyEntry(this);updateCompleteLiquidationProfit(${cost})"></div><div class="field"><label>Final notes</label><input id="complete_batch_notes" value="${esc(batch.notes||'')}"></div></div><div class="move-confirmation-summary"><div><span>Total cost</span><strong>${fmtMoney(cost)}</strong></div><div><span>Profit or loss</span><strong id="complete_batch_profit">Enter total sold</strong></div><div><span>Profit margin</span><strong id="complete_batch_profit_margin">—</strong></div></div><div class="form-actions"><button class="btn secondary" onclick="closeCompleteLiquidationBatch()">Cancel</button><button class="btn" onclick="submitLiquidationBatch('${batch.id}')">Record liquidation</button></div></div>`;
   modal.addEventListener('click',event=>{if(event.target===modal)closeCompleteLiquidationBatch();}); document.body.appendChild(modal);
 }
 function closeLiquidationDetails(){ document.getElementById('liquidation_details_modal')?.remove(); }
@@ -4992,6 +5021,7 @@ function openLiquidationDetails(id){
   if(!isAdmin()) return;
   const record=db.liquidations.find(item=>item.id===id); if(!record) return;
   const lines=liquidationDisplayLines(record);
+  const stockById=new Map(db.stock.map(item=>[item.id,item]));
   const profit=Number(record.margin)||0;
   const profitMargin=Number(record.cost)>0?(profit/Number(record.cost))*100:0;
   const modal=document.createElement('div'); modal.id='liquidation_details_modal'; modal.className='modal-backdrop';
@@ -5001,13 +5031,13 @@ function openLiquidationDetails(id){
       <div><span>Date</span><strong>${fmtDate(record.date)}${record.recordedAt?`<br><small>${new Date(record.recordedAt).toLocaleString('en-PH',{timeStyle:'short'})}</small>`:''}</strong></div><div><span>Buyer</span><strong>${esc(record.buyer)}</strong></div>
       ${record.poolId?`<div><span>Pool ID</span><strong>${esc(record.poolId)}<br><small>${esc(record.poolName||'')}</small></strong></div>`:''}
       <div><span>Items</span><strong>${lines.length||record.itemCount||0}</strong></div><div><span>Status</span><strong>${esc(record.paymentStatus||'—')}</strong></div>
-      <div><span>Total weight</span><strong>${fmtWeight(record.releasedWeight)}</strong></div><div><span>Total cost</span><strong>${fmtMoney(record.cost)}</strong></div>
+      <div><span>Total quantity</span><strong>${lines.length?liquidationQuantitiesText(lines,stockById,record.metal):liquidationQuantityText(record.releasedWeight,{metal:record.metal})}</strong></div><div><span>Total cost</span><strong>${fmtMoney(record.cost)}</strong></div>
       <div><span>Total sold</span><strong>${fmtMoney(record.proceeds)}</strong></div><div><span>Profit</span><strong>${fmtMoney(profit)} · ${profitMargin.toFixed(2)}%</strong></div>
     </div>
-    ${lines.length?`<div class="table-wrap move-confirmation-items"><table><thead><tr><th>Inventory item</th><th>Customer</th><th class="num-head">Weight</th><th class="num-head">Cost</th><th class="num-head">Total sold</th></tr></thead><tbody>${lines.map(line=>{
+    ${lines.length?`<div class="table-wrap move-confirmation-items"><table><thead><tr><th>Inventory item</th><th>Customer</th><th class="num-head">Quantity</th><th class="num-head">Cost</th><th class="num-head">Total sold</th></tr></thead><tbody>${lines.map(line=>{
       const item=line.displayItem||db.stock.find(stock=>stock.id===line.itemId)||{};
       const amount=Number(line.sellingAmount??line.proceeds??(Number(line.weight)*Number(line.sellingRate||record.sellingRate)))||0;
-      return `<tr><td><strong>${esc(item.metal||record.metal)} ${esc(line.assay||item.karat||'')}</strong><br><span class="form-note">${esc(item.itemType||'Inventory item')} · ${esc(line.displayPoolId||line.itemId)}</span></td><td>${esc(item.customerName||'—')}</td><td class="num">${fmtWeight(line.weight)}</td><td class="num">${fmtMoney(line.costPortion)}</td><td class="num">${fmtMoney(amount)}</td></tr>`;
+      return `<tr><td><strong>${esc(item.metal||record.metal)} ${esc(line.assay||item.karat||'')}</strong><br><span class="form-note">${esc(item.itemType||'Inventory item')} · ${esc(line.displayPoolId||line.itemId)}</span></td><td>${esc(item.customerName||'—')}</td><td class="num">${liquidationQuantityText(line.weight,liquidationLineUnit(line,stockById,record.metal))}</td><td class="num">${fmtMoney(line.costPortion)}</td><td class="num">${fmtMoney(amount)}</td></tr>`;
     }).join('')}</tbody></table></div>`:'<div class="empty-note">Detailed item links are unavailable for this older liquidation record.</div>'}
     ${record.remarks?`<p class="move-confirmation-note"><strong>Notes</strong><span>${esc(record.remarks)}</span></p>`:''}
     <div class="form-actions"><button class="btn secondary" onclick="closeLiquidationDetails()">Close</button></div>
@@ -5597,6 +5627,7 @@ function renderUsers(){
       <div class="field"><label>Username</label><input id="usr_username" autocomplete="off" placeholder="e.g. juan.santos"></div>
       <div class="field"><label>Temporary password</label><input id="usr_password" type="password" autocomplete="new-password" placeholder="At least 8 characters"></div>
       <div class="field"><label>Role and access</label><select id="usr_role" onchange="updateRoleDescription()"><option value="staff">Staff — limited access</option><option value="admin">Admin — full access</option></select><span class="hint" id="usr_role_description">Can view rates, override grades, record purchases, view inventory, and manage customers.</span></div>
+      <div class="field span-2" id="usr_staff_permissions"><label>Staff permissions</label><label class="check-row"><input id="usr_permission_history" type="checkbox"><span><strong>Transaction history — view &amp; print receipts only</strong><small>Staff can open buying history and print receipts. Edit, reverse, and delete stay unavailable.</small></span></label></div>
     </div>
     <div class="form-actions"><button class="btn" onclick="createUserAccount()">Create account</button><span class="form-note">Only administrators can create accounts or grant administrator access.</span></div>
   </section>
@@ -5625,11 +5656,13 @@ function updateRoleDescription(){
   if(description) description.textContent=val('usr_role')==='admin'
     ? 'Full access to pricing, purchases, inventory, sales and releases, reports, and user accounts.'
     : 'Can view rates, override grades, record purchases, view inventory, and manage customers.';
+  document.getElementById('usr_staff_permissions')?.classList.toggle('is-hidden',val('usr_role')==='admin');
 }
 async function createUserAccount(){
   const displayName=val('usr_name').trim(),username=val('usr_username').trim(),password=val('usr_password'),role=val('usr_role');
+  const permissions=role==='staff'?[...STAFF_PERMISSION_DEFAULTS,...(document.getElementById('usr_permission_history')?.checked?['scrapboard.history']:[])]:[];
   try{
-    const response=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName,username,password,role})});
+    const response=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName,username,password,role,permissions})});
     const result=await response.json();
     if(!response.ok) throw new Error(result.error||'Could not create account');
     toast(`${role==='admin'?'Admin':'Staff'} account ${result.user.username} created`);
@@ -5644,21 +5677,25 @@ function openUserEdit(id){
   openAdminEditModal('Edit user account',`<div class="form-grid">
     <div class="field"><label>Account holder</label><input id="edit_user_name" value="${esc(account.displayName)}"></div>
     <div class="field"><label>Username</label><input value="${esc(account.username)}" disabled><span class="hint">Usernames cannot be changed.</span></div>
-    <div class="field"><label>Role and access</label><select id="edit_user_role"><option value="staff" ${account.role==='staff'?'selected':''}>Staff — limited access</option><option value="admin" ${account.role==='admin'?'selected':''}>Admin — full access</option></select></div>
+    <div class="field"><label>Role and access</label><select id="edit_user_role" onchange="updateEditedRoleDescription()"><option value="staff" ${account.role==='staff'?'selected':''}>Staff — limited access</option><option value="admin" ${account.role==='admin'?'selected':''}>Admin — full access</option></select></div>
+    <div class="field span-2" id="edit_staff_permissions"><label>Staff permissions</label><label class="check-row"><input id="edit_permission_history" type="checkbox" ${account.permissions?.includes('scrapboard.history')?'checked':''}><span><strong>Transaction history — view &amp; print receipts only</strong><small>Staff can open buying history and print receipts. Edit, reverse, and delete stay unavailable.</small></span></label></div>
     <div class="field"><label>Account status</label><select id="edit_user_active"><option value="true" ${account.active?'selected':''}>Active</option><option value="false" ${!account.active?'selected':''}>Disabled</option></select></div>
     <div class="field"><label>New password <span class="hint">optional</span></label><input id="edit_user_password" type="password" autocomplete="new-password" placeholder="At least 8 characters"></div>
     <div class="field"><label>Confirm new password</label><input id="edit_user_password_confirm" type="password" autocomplete="new-password" placeholder="Re-enter the new password"></div>
   </div><p class="form-note">Leave both password fields blank to keep the current password. Changing your own password signs you out so you can verify the new one.</p>`,'saveUserEdit','deleteUserRecord');
+  updateEditedRoleDescription();
 }
+function updateEditedRoleDescription(){ document.getElementById('edit_staff_permissions')?.classList.toggle('is-hidden',val('edit_user_role')==='admin'); }
 async function saveUserEdit(){
   if(!adminEditGuard()) return;
   const account=userAccounts.find(user=>user.id===editingUserId); if(!account) return;
   const displayName=val('edit_user_name').trim(),role=val('edit_user_role'),active=val('edit_user_active')==='true',password=val('edit_user_password'),passwordConfirm=val('edit_user_password_confirm');
+  const permissions=role==='staff'?[...new Set([...(account.permissions||STAFF_PERMISSION_DEFAULTS).filter(permission=>permission!=='scrapboard.history'),...(document.getElementById('edit_permission_history')?.checked?['scrapboard.history']:[])])]:[];
   if(!displayName){ toast('Account holder name is required'); return; }
   if(password&&password.length<8){ toast('New password must be at least 8 characters'); return; }
   if(password!==passwordConfirm){ toast('New passwords do not match'); return; }
   try{
-    const response=await fetch(`/api/users/${encodeURIComponent(account.id)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName,role,active,password})});
+    const response=await fetch(`/api/users/${encodeURIComponent(account.id)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName,role,active,password,permissions})});
     const result=await response.json();
     if(!response.ok) throw new Error(result.error||'Could not update account');
     closeAdminEditModal();
@@ -5849,6 +5886,7 @@ function renderReports(){
   const allReadyStock=db.stock.filter(s=>!s.inventoryPoolId&&!s.refiningBatchId&&(s.status==='Available'||s.status==='For Refining')&&s.currentWeight>0);
   const readyStock=allReadyStock.filter(readinessDateMatch).slice().sort((a,b)=>b.date.localeCompare(a.date));
   const renderPurchaseReport=()=>{
+    if(!hasPermission('scrapboard.history')) return '<div class="empty-note">Transaction history access is not enabled for this account.</div>';
     const purchases=allPurchases.filter(purchaseHistoryDateMatch).slice().sort((a,b)=>b.date.localeCompare(a.date));
     const sellerGroups=purchaseSellerGroups(purchases);
     const purchaseWeight=purchases.reduce((sum,item)=>sum+Number(item.netWeight||0),0);
@@ -5891,7 +5929,7 @@ function renderReports(){
   return `<section class="block dashboard-report-menu">
     <div><h2 class="block-title">Dashboard records</h2><p class="form-note">Open only the report you need. Select the active button again to close it.</p></div>
     <div class="dashboard-report-buttons">
-      <button class="btn ${dashboardReportPanel==='purchases'?'':'secondary'}" aria-pressed="${dashboardReportPanel==='purchases'}" onclick="toggleDashboardReport('purchases')"><span>Buying records</span><strong>${allPurchases.length}</strong></button>
+      ${hasPermission('scrapboard.history')?`<button class="btn ${dashboardReportPanel==='purchases'?'':'secondary'}" aria-pressed="${dashboardReportPanel==='purchases'}" onclick="toggleDashboardReport('purchases')"><span>Buying records</span><small class="hint">Transaction history · receipt printing</small><strong>${allPurchases.length}</strong></button>`:''}
       <button class="btn ${dashboardReportPanel==='liquidations'?'':'secondary'}" aria-pressed="${dashboardReportPanel==='liquidations'}" onclick="toggleDashboardReport('liquidations')"><span>Sales &amp; releases</span><strong>${db.liquidations.length}</strong></button>
       <button class="btn ${dashboardReportPanel==='readiness'?'':'secondary'}" aria-pressed="${dashboardReportPanel==='readiness'}" onclick="toggleDashboardReport('readiness')"><span>Stock readiness</span><strong>${allReadyStock.length}</strong></button>
     </div>
