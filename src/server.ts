@@ -900,10 +900,12 @@ async function cashflowSnapshot(date: string) {
     ...totals, sales: sales.sales, cashSales: sales.cashSales, transactions: [...totals.transactions, ...sales.transactions],
     configured: Boolean(setting),
     cashOnHand,
-    cashIn: Math.round((movements.cashIn + sales.cashSales) * 100) / 100,
+    // Liquidation proceeds are not part of the physical cashflow ledger.
+    // Only Admin-added cash is treated as cash in.
+    cashIn: movements.cashIn,
     cashOut: movements.cashOut,
     manualCashOut: movements.manualCashOut,
-    netCashflow: Math.round((movements.cashIn + sales.cashSales - movements.cashOut) * 100) / 100,
+    netCashflow: Math.round((movements.cashIn - movements.cashOut) * 100) / 100,
     balanceBase: setting?.balanceBase ?? null,
     cashPurchasesAfterSetting,
     setAt: setting?.setAt ?? '',
