@@ -109,6 +109,27 @@ test('opening purchase history formats its rows', async () => {
   assert.match(html, /Example seller/);
 });
 
+test('staff can print purchase receipts but only admins can reverse purchases', async () => {
+  const api = await loadDashboardReports();
+  const purchase = {
+    id: 'stock-receipt', date: '2026-09-10', netWeight: 1, payout: 100,
+    metal: 'Scrapboard', karat: '6580_7731E_A1', itemType: 'Scrap',
+    status: 'Available', currentWeight: 1, cost: 100, paymentMethod: 'Cash',
+    customerName: 'Example seller', batchId: 'batch-receipt'
+  };
+  const state = testState([purchase], 'purchases');
+  state.currentUser = { role: 'staff', permissions: ['scrapboard.history'] };
+  api.setState(state);
+  const staffHtml = api.openSellerMetal(JSON.stringify(['2026-09-10', 'seller', 'example seller']), 'Scrapboard');
+  assert.match(staffHtml, /openPurchaseReceipt/);
+  assert.doesNotMatch(staffHtml, /Reverse purchase/);
+
+  state.currentUser = { role: 'admin' };
+  api.setState(state);
+  const adminHtml = api.openSellerMetal(JSON.stringify(['2026-09-10', 'seller', 'example seller']), 'Scrapboard');
+  assert.match(adminHtml, /Reverse purchase/);
+});
+
 test('dashboard record labels use scrapboard buying and sales terms', async () => {
   const api = await loadDashboardReports();
   api.setState(testState([]));

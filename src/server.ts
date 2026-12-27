@@ -61,7 +61,7 @@ interface CashflowAdjustment {
 }
 interface CashflowSettings { days: Record<string, CashflowDaySetting> }
 type UserRole = 'admin' | 'staff';
-const DEFAULT_STAFF_PERMISSIONS = ['overview.view', 'scrapboard.buy', 'scrapboard.stock', 'scrapboard.rates', 'scrapboard.liquidate', 'scrapboard.customers'];
+const DEFAULT_STAFF_PERMISSIONS = ['overview.view', 'scrapboard.buy', 'scrapboard.stock', 'scrapboard.rates', 'scrapboard.liquidate', 'scrapboard.customers', 'scrapboard.history'];
 interface AuthUser { id: string; username: string; displayName: string; role: UserRole; permissions: string[] }
 
 const PUBLIC_GRADE_META: Record<string, Array<{ key: string; label: string }>> = {
@@ -512,7 +512,8 @@ async function sessionUser(request: IncomingMessage): Promise<AuthUser | null> {
     username: string; displayName: string; role: UserRole; active: number; permissions: string;
   }>('SELECT username, display_name AS displayName, role, active, permissions FROM users WHERE id = ?', [session.userId]);
   if (!account?.active) return null;
-  return { id: session.userId, username: account.username, displayName: account.displayName, role: account.role, permissions: JSON.parse(account.permissions || '[]') };
+  const permissions=JSON.parse(account.permissions || '[]');
+  return { id: session.userId, username: account.username, displayName: account.displayName, role: account.role, permissions: account.role==='staff'?[...new Set([...DEFAULT_STAFF_PERMISSIONS,...permissions])]:[] };
 }
 
 async function publicStateFor(user: AuthUser): Promise<LedgerState> {
@@ -739,8 +740,12 @@ function cashflowRecordDateKey(record: LedgerRecord): string {
   return Number.isFinite(recordedAt)?manilaCashflowDateKey(new Date(recordedAt)):String(record.date??'');
 }
 
+function isReversedPurchaseRecord(record: LedgerRecord): boolean {
+  return String(record.status ?? '') === 'Reversed' && !record.sourceRefiningBatchId && !record.inventorySplitFromId;
+}
+
 function cashflowPurchases(state: LedgerState, date: string) {
-  const purchases = state.stock.filter(record => !record.sourceRefiningBatchId && !record.inventorySplitFromId && cashflowRecordDateKey(record) === date);
+  const purchases = state.stock.filter(record => !isReversedPurchaseRecord(record) && !record.sourceRefiningBatchId && !record.inventorySplitFromId && cashflowRecordDateKey(record) === date);
   const totalPurchases = purchases.reduce((sum, record) => sum + Number(record.payout ?? 0), 0);
   const cashPurchases = purchases
     .filter(record => String(record.paymentMethod ?? '').toLowerCase() === 'cash')
@@ -791,7 +796,7 @@ export function cashflowSales(state: LedgerState, date: string) {
 }
 
 export function cashPurchasesSinceSetting(records: LedgerRecord[], date: string, setting: CashflowDaySetting): number {
-  const cashRecords=records.filter(record=>!record.sourceRefiningBatchId&&!record.inventorySplitFromId&&cashflowRecordDateKey(record)===date&&String(record.paymentMethod??'').toLowerCase()==='cash');
+  const cashRecords=records.filter(record=>!isReversedPurchaseRecord(record)&&!record.sourceRefiningBatchId&&!record.inventorySplitFromId&&cashflowRecordDateKey(record)===date&&String(record.paymentMethod??'').toLowerCase()==='cash');
   const setAt=Date.parse(setting.setAt||'');
   const allPurchasesAreTimed=Number.isFinite(setAt)&&cashRecords.every(record=>Number.isFinite(Date.parse(String(record.recordedAt??''))));
   if(allPurchasesAreTimed){
@@ -813,7 +818,7 @@ function cashflowBalanceForSetting(state: LedgerState, date: string, setting: Ca
 export function cashflowCarriedBalance(records: LedgerRecord[], previousDate: string, date: string, previousSetting: CashflowDaySetting): number {
   const previousBalance=cashflowBalanceForSettingRecords(records,previousDate,previousSetting);
   const skippedCashPurchases=records
-    .filter(record=>!record.sourceRefiningBatchId&&!record.inventorySplitFromId&&cashflowRecordDateKey(record)>previousDate&&cashflowRecordDateKey(record)<date&&String(record.paymentMethod??'').toLowerCase()==='cash')
+    .filter(record=>!isReversedPurchaseRecord(record)&&!record.sourceRefiningBatchId&&!record.inventorySplitFromId&&cashflowRecordDateKey(record)>previousDate&&cashflowRecordDateKey(record)<date&&String(record.paymentMethod??'').toLowerCase()==='cash')
     .reduce((sum,record)=>sum+Number(record.payout??0),0);
   return Math.round((previousBalance-skippedCashPurchases)*100)/100;
 }
@@ -870,7 +875,7 @@ export function cashflowMovementTotalsForRecords(
   const latestReset=resets.sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)))[0];
   if(latestReset){
     const resetAt=Date.parse(latestReset.createdAt);
-    const cashRecords=records.filter(record=>!record.sourceRefiningBatchId&&!record.inventorySplitFromId&&cashflowRecordDateKey(record)===date&&String(record.paymentMethod??'').toLowerCase()==='cash');
+    const cashRecords=records.filter(record=>!isReversedPurchaseRecord(record)&&!record.sourceRefiningBatchId&&!record.inventorySplitFromId&&cashflowRecordDateKey(record)===date&&String(record.paymentMethod??'').toLowerCase()==='cash');
     const movementAdjustments=adjustments.filter(item=>item.operation==='add'||item.operation==='deduct');
     const allMovementsAreTimed=cashRecords.every(record=>Number.isFinite(Date.parse(String(record.recordedAt??''))))&&movementAdjustments.every(item=>Number.isFinite(Date.parse(String(item.createdAt??''))));
     if(allMovementsAreTimed){
@@ -881,7 +886,7 @@ export function cashflowMovementTotalsForRecords(
       return {cashIn:round(cashIn),manualCashOut:round(manualCashOut),cashOut:round(cashPurchases+manualCashOut)};
     }
   }
-  const cashPurchases=records.filter(record=>!record.sourceRefiningBatchId&&!record.inventorySplitFromId&&cashflowRecordDateKey(record)===date&&String(record.paymentMethod??'').toLowerCase()==='cash').reduce((sum,record)=>sum+Number(record.payout??0),0);
+  const cashPurchases=records.filter(record=>!isReversedPurchaseRecord(record)&&!record.sourceRefiningBatchId&&!record.inventorySplitFromId&&cashflowRecordDateKey(record)===date&&String(record.paymentMethod??'').toLowerCase()==='cash').reduce((sum,record)=>sum+Number(record.payout??0),0);
   return cashflowMovementTotals({cashPurchases},adjustments,baseline);
 }
 
@@ -930,7 +935,7 @@ export function validateLedgerIntegrity(state: LedgerState): void {
   if (stockIds.size !== state.stock.length) throw new Error('Inventory contains duplicate record IDs');
   // Older versions stored source rows as `Pooled`. They are historical records,
   // so keep accepting them instead of blocking every unrelated ledger update.
-  const inventoryStatuses=new Set(['Available','For Liquidation','For Refining','On Hold','Liquidated','Refined','Sold','Pooled']);
+  const inventoryStatuses=new Set(['Available','For Liquidation','For Refining','On Hold','Liquidated','Refined','Sold','Pooled','Reversed']);
   for (const item of state.stock) {
     if (!inventoryStatuses.has(String(item.status??''))) throw new Error(`Inventory item ${item.id} has an invalid status`);
   }
@@ -1241,7 +1246,8 @@ export async function requestHandler(request: IncomingMessage, response: ServerR
       const valid = Boolean(row?.active &&
         timingSafeEqual(Buffer.from(suppliedHash, 'hex'), Buffer.from(row.password_hash, 'hex')));
       if (!valid || !row) return sendJson(response, 401, { error: 'Invalid username or password' });
-      const user: AuthUser = { id: row.id, username: row.username, displayName: row.display_name, role: row.role, permissions: JSON.parse(row.permissions || '[]') };
+      const permissions=JSON.parse(row.permissions || '[]');
+      const user: AuthUser = { id: row.id, username: row.username, displayName: row.display_name, role: row.role, permissions: row.role==='staff'?[...new Set([...DEFAULT_STAFF_PERMISSIONS,...permissions])]:[] };
       const token = signSession(user.id, Date.now() + sessionLifetimeMs);
       const secure = isVercel ? '; Secure' : '';
       const state=url.searchParams.get('includeState')==='1'?await publicStateFor(user):undefined;

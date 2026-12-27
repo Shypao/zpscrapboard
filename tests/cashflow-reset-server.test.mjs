@@ -181,6 +181,17 @@ test('cash balance uses purchases after the latest Admin setting instead of a st
   assert.equal(purchasesSinceSetting(records, '2026-09-11', setting), 173016);
 });
 
+test('reversed purchases no longer deduct cash while remaining historical records', () => {
+  const setting = { balanceBase: 100000, cashPaidBaseline: 0, setAt: '2026-09-12T00:00:00.000Z', setBy: 'Admin' };
+  const records = [
+    { id: 'kept', date: '2026-09-12', recordedAt: '2026-09-12T07:00:00.000Z', paymentMethod: 'Cash', payout: 2500 },
+    { id: 'reversed', date: '2026-09-12', recordedAt: '2026-09-12T08:00:00.000Z', paymentMethod: 'Cash', payout: 4000, status: 'Reversed' }
+  ];
+
+  assert.equal(purchasesSinceSetting(records, '2026-09-12', setting), 2500);
+  assert.equal(balanceForSetting(records, '2026-09-12', setting), 97500);
+});
+
 test('OUT uses cash purchases after the latest reset instead of a stale deleted-record baseline', () => {
   const records = [
     { id: 'buy-1', date: '2026-09-11', recordedAt: '2026-09-11T13:15:17.151Z', paymentMethod: 'Cash', payout: 132747 },

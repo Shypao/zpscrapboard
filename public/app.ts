@@ -7,7 +7,7 @@ let currentTab = 'dashboard';
 let currentUser = null;
 const CENTRAL_CASHFLOW_URL = 'https://centralhub.zpmetals.co/api/cashflow';
 let userAccounts = [];
-const STAFF_PERMISSION_DEFAULTS=['overview.view','scrapboard.buy','scrapboard.stock','scrapboard.rates','scrapboard.liquidate','scrapboard.customers'];
+const STAFF_PERMISSION_DEFAULTS=['overview.view','scrapboard.buy','scrapboard.stock','scrapboard.rates','scrapboard.liquidate','scrapboard.customers','scrapboard.history'];
 let currentCashflow = null;
 let cashflowSyncBusy = false;
 let cashflowHistorySnapshot = null;
@@ -28,6 +28,7 @@ let storageLocationCleanupNeeded=false;
 
 function uid(p){ return (p||'id')+'_'+Math.random().toString(36).slice(2,9); }
 function isPurchaseRecord(item){ return !item?.sourceRefiningBatchId&&!item?.inventorySplitFromId; }
+function isReversedPurchase(item){ return isPurchaseRecord(item)&&item?.status==='Reversed'; }
 function todayStr(){
   const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
   const value=Object.fromEntries(parts.map(part=>[part.type,part.value]));
@@ -1184,13 +1185,13 @@ function renderDashboard(){
     </div>
   </section>
 
-  ${isAdmin()?renderReports():''}
+  ${isAdmin()||hasPermission('scrapboard.history')?renderReports():''}
   `;
 }
 
 function statusPill(status){
-  const map = {'Available':'selling','For Liquidation':'liquidation','For Refining':'selling','On Hold':'hold','Liquidated':'liquidated','Refined':'liquidated','Sold':'sold'};
-  const label={'For Liquidation':'For Sale / Release','For Refining':'Available','Liquidated':'Released','Refined':'Archived'}[status]||status;
+  const map = {'Available':'selling','For Liquidation':'liquidation','For Refining':'selling','On Hold':'hold','Liquidated':'liquidated','Refined':'liquidated','Sold':'sold','Reversed':'hold'};
+  const label={'For Liquidation':'For Sale / Release','For Refining':'Available','Liquidated':'Released','Refined':'Archived','Reversed':'Reversed'}[status]||status;
   return `<span class="pill ${map[status]||''}">${label}</span>`;
 }
 function tableOrEmpty(rows, rowFn, headers, emptyMsg){
@@ -2053,7 +2054,7 @@ function closeDeleteConfirmation(confirmed=false){
   deleteConfirmationResolve=null;
   if(resolve) resolve(confirmed);
 }
-function confirmDeletion(title,message,details=[]){
+function confirmDeletion(title,message,details=[],confirmLabel='Delete permanently'){
   closeDeleteConfirmation(false);
   return new Promise(resolve=>{
     deleteConfirmationResolve=resolve;
@@ -2064,7 +2065,7 @@ function confirmDeletion(title,message,details=[]){
       <div class="delete-confirm-copy"><div class="eyebrow">Administrator confirmation</div><h2 id="delete_confirmation_title">${esc(title)}</h2><p id="delete_confirmation_message">${esc(message)}</p></div>
       ${details.length?`<div class="delete-confirm-details">${details.map(detail=>`<div><span>${esc(detail.label)}</span><strong>${esc(detail.value)}</strong></div>`).join('')}</div>`:''}
       <div class="delete-confirm-warning"><strong>This action cannot be undone.</strong><span>Please verify the record before continuing.</span></div>
-      <div class="form-actions delete-confirm-actions"><button class="btn secondary" onclick="closeDeleteConfirmation(false)">Cancel</button><button class="btn danger" id="confirm_delete_button" onclick="closeDeleteConfirmation(true)">Delete permanently</button></div>
+      <div class="form-actions delete-confirm-actions"><button class="btn secondary" onclick="closeDeleteConfirmation(false)">Cancel</button><button class="btn danger" id="confirm_delete_button" onclick="closeDeleteConfirmation(true)">${esc(confirmLabel)}</button></div>
     </div>`;
     modal.addEventListener('click',event=>{if(event.target===modal)closeDeleteConfirmation(false);});
     modal.addEventListener('keydown',event=>{if(event.key==='Escape')closeDeleteConfirmation(false);});
@@ -5856,6 +5857,30 @@ function purchaseSellerGroups(purchases){
 function purchaseSellerMetals(group){
   return [...new Set(group.items.map(item=>item.metal))].sort((a,b)=>['Gold','Silver','Platinum'].indexOf(a)-['Gold','Silver','Platinum'].indexOf(b));
 }
+function purchaseHistoryAction(item){
+  const receipt=`<button class="btn secondary small" type="button" data-purchase-receipt="${esc(item.batchId||item.id)}" onclick="openPurchaseReceipt(this.dataset.purchaseReceipt)">Receipt</button>`;
+  if(!isAdmin()) return receipt;
+  if(isReversedPurchase(item)) return `${receipt}<span class="hint">Reversed</span>`;
+  return `${receipt}${adminEditButton('Inventory',item.id)}<button class="btn danger small" type="button" onclick="reversePurchaseTransaction('${esc(item.id)}')">Reverse purchase</button>`;
+}
+async function reversePurchaseTransaction(id){
+  if(!adminEditGuard()) return;
+  const item=db.stock.find(record=>record.id===id);
+  if(!item||!isPurchaseRecord(item)){ toast('Purchase record not found'); return; }
+  if(isReversedPurchase(item)){ toast('This purchase is already reversed'); return; }
+  if(item.inventoryPoolId){ toast('Remove this item from its inventory pool before reversing the purchase'); return; }
+  if(db.liquidationBatches.some(batch=>(batch.lines||[]).some(line=>line.itemId===id))||db.liquidations.some(record=>(record.lines||[]).some(line=>line.itemId===id))){ toast('Reverse the later sale or release before reversing this purchase'); return; }
+  if(db.refiningBatches.some(batch=>(batch.itemIds||[]).includes(id))||db.retailSales.some(record=>record.itemId===id)){ toast('Reverse the later refining or retail sale before reversing this purchase'); return; }
+  if(item.status==='Sold'||item.status==='Liquidated'||item.status==='Refined'||Number(item.currentWeight)!==Number(item.netWeight)||Math.abs(Number(item.cost||0)-Number(item.payout||0))>.01){ toast('This purchase has already been used or edited and cannot be safely reversed'); return; }
+  if(!await confirmDeletion('Reverse purchase?',`Remove this purchase from available inventory and return its payout to cashflow. The purchase history will remain marked Reversed.`,[
+    {label:'Seller',value:item.customerName||'Walk-in'},{label:'Date',value:fmtDate(item.date)},
+    {label:'Item',value:`${item.metal||''} ${gradeLabel(item.metal,item.karat)}`.trim()},{label:'Cash returned',value:String(item.paymentMethod||'').toLowerCase()==='cash'?fmtMoney(item.payout):'No cash effect'}
+  ],'Reverse purchase')) return;
+  const beforeState=JSON.parse(JSON.stringify(db));
+  item.status='Reversed';item.currentWeight=0;item.cost=0;item.reversedAt=new Date().toISOString();item.reversedBy=currentUser?.displayName||'Administrator';
+  if(!await saveDB()){db=beforeState;render();toast('The purchase was not reversed');return;}
+  closePurchaseSellerItems();render();void syncCashflow();toast('Purchase reversed; inventory removed and cashflow returned');
+}
 function purchaseSellerRow(group){
   const statuses=[...new Set(group.items.map(item=>item.status))],receipts=new Set(group.items.map(item=>item.batchId||item.id));
   return `<tr data-dashboard-search="${dashboardSearchValue(group.date,fmtDate(group.date),group.seller,...group.items.flatMap(item=>[item.metal,item.karat,item.itemType,item.status,item.staff,item.batchId]))}"><td data-label="Date">${fmtDate(group.date)}</td><td data-label="Seller"><strong>${esc(group.seller)}</strong></td><td data-label="Items"><div class="purchase-seller-metals">${purchaseSellerMetals(group).map(metal=>{
@@ -5875,7 +5900,7 @@ function openPurchaseSellerMetal(button){
   closePurchaseSellerItems();purchaseSellerReturnFocus=button;
   const first=items[0],weight=items.reduce((sum,item)=>sum+Number(item.netWeight||0),0),payout=items.reduce((sum,item)=>sum+Number(item.payout||0),0);
   const modal=document.createElement('div');modal.id='purchase_seller_items_modal';modal.className='modal-backdrop';
-  modal.innerHTML=`<div class="inventory-move-modal purchase-seller-items-modal" role="dialog" aria-modal="true" aria-labelledby="purchase_seller_items_title"><div class="summary-modal-head"><div><p class="eyebrow">${esc(fmtDate(first.date))} · ${items.length} item${items.length===1?'':'s'}</p><h2 id="purchase_seller_items_title">${esc(first.customerName||'Walk-in')} · ${esc(metal)}</h2></div><button class="modal-close" type="button" onclick="closePurchaseSellerItems()" aria-label="Close">×</button></div><div class="move-confirmation-summary"><div><span>Total weight</span><strong>${fmtWeight(weight)}</strong></div><div><span>Total payout</span><strong>${fmtMoney(payout)}</strong></div></div>${tableOrEmpty(items,item=>`<tr><td><strong>${esc(gradeLabel(item.metal,item.karat))}</strong> · ${esc(item.itemType)}</td><td class="num">${fmtWeight(item.netWeight)}</td><td class="num">${fmtMoney(item.payout)}</td><td>${statusPill(item.status)}</td><td>${esc(item.staff||'No staff recorded')}</td><td><div class="form-actions"><button class="btn secondary small" type="button" data-purchase-receipt="${esc(item.batchId||item.id)}" onclick="openPurchaseReceipt(this.dataset.purchaseReceipt)">Receipt</button>${adminEditButton('Inventory',item.id)}</div></td></tr>`,['Karat / purity','Net weight','Payout','Status','Staff','Actions'])}<div class="form-actions"><button class="btn secondary" type="button" onclick="closePurchaseSellerItems()">Close</button></div></div>`;
+  modal.innerHTML=`<div class="inventory-move-modal purchase-seller-items-modal" role="dialog" aria-modal="true" aria-labelledby="purchase_seller_items_title"><div class="summary-modal-head"><div><p class="eyebrow">${esc(fmtDate(first.date))} · ${items.length} item${items.length===1?'':'s'}</p><h2 id="purchase_seller_items_title">${esc(first.customerName||'Walk-in')} · ${esc(metal)}</h2></div><button class="modal-close" type="button" onclick="closePurchaseSellerItems()" aria-label="Close">×</button></div><div class="move-confirmation-summary"><div><span>Total weight</span><strong>${fmtWeight(weight)}</strong></div><div><span>Total payout</span><strong>${fmtMoney(payout)}</strong></div></div>${tableOrEmpty(items,item=>`<tr><td><strong>${esc(gradeLabel(item.metal,item.karat))}</strong> · ${esc(item.itemType)}</td><td class="num">${fmtWeight(item.netWeight)}</td><td class="num">${fmtMoney(item.payout)}</td><td>${statusPill(item.status)}</td><td>${esc(item.staff||'No staff recorded')}</td><td><div class="form-actions">${purchaseHistoryAction(item)}</div></td></tr>`,['Karat / purity','Net weight','Payout','Status','Staff','Actions'])}<div class="form-actions"><button class="btn secondary" type="button" onclick="closePurchaseSellerItems()">Close</button></div></div>`;
   modal.addEventListener('click',event=>{if(event.target===modal)closePurchaseSellerItems();});
   modal.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closePurchaseSellerItems();}});
   document.body.appendChild(modal);modal.querySelector('.modal-close')?.focus();
